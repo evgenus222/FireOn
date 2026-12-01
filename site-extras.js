@@ -124,6 +124,8 @@
     modal=document.createElement('div');modal.className='birthday-egg';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-label','Финальное испытание FIREON');
     modal.innerHTML='<section class="birthday-card"><button class="birthday-close" type="button" aria-label="Закрыть">×</button><div class="birthday-intro"><div class="birthday-spark" aria-hidden="true">✦</div><div class="birthday-kicker">FIREON / SECRET UNLOCKED</div><h2>Все искры <span>найдены.</span></h2><p>Ты собрал все восемь искр. Но последняя тайна откроется только тому, кто сможет вернуть свет пяти маленьким огонькам.</p><div class="birthday-rule"></div><p class="birthday-instruction">Лови появляющиеся искры в этой области. Их всего пять!</p><div class="birthday-arena" aria-label="Поле финального испытания"></div><div class="birthday-progress"><span></span></div><div class="birthday-progress-label" aria-live="polite">Огоньки: 0 / 5</div></div><div class="birthday-finale" hidden><div class="birthday-spark birthday-big-spark" aria-hidden="true">✦</div><div class="birthday-kicker">FIREON / BIRTHDAY QUEST COMPLETE</div><h2>Ты нашёл <span>все искры!</span></h2><div class="birthday-rule"></div><p>Когда-то всё началось с одной идеи. Теперь это целый мир, в котором появляются истории, приключения и новые искорки.</p><p class="birthday-main">Ты прошёл тайный квест FIREON и зажёг праздничный огонь!</p><div class="birthday-sign">С днём рождения, <strong>_EvgeNus_</strong>!</div><div class="birthday-date">7 ДЕКАБРЯ · СОЗДАТЕЛЬ FIREON</div><p class="birthday-prize">🎁 Сделай скриншот этого поздравления и отправь его _EvgeNus_. В награду получишь праздничный голубой ник на сервере!</p><button class="birthday-action birthday-again" type="button">Посмотреть ещё раз</button></div></section>';
     document.body.appendChild(modal);
+    const arenaLayer=modal.querySelector('.birthday-arena');
+    modal.appendChild(arenaLayer);
     const close=()=>{stopTrialMotion();modal.classList.remove('is-open');document.body.classList.remove('birthday-open');};
     modal.querySelector('.birthday-close').addEventListener('click',close);
     modal.addEventListener('click',e=>{if(e.target===modal)close();});
@@ -131,23 +133,37 @@
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('is-open'))close();});
     resetTrial();return modal;
   }
-  let caught=0,trialMoveTimer=null;
-  function moveTrialSpark(spark){
-    const pad=30;
-    spark.style.left=(pad+Math.random()*(window.innerWidth-pad*2))+'px';
-    spark.style.top=(pad+Math.random()*(window.innerHeight-pad*2))+'px';
-  }
+  let caught=0,trialMoveFrame=null,lastTrialFrame=0,trialSparks=[];
   function stopTrialMotion(){
-    if(trialMoveTimer){clearInterval(trialMoveTimer);trialMoveTimer=null;}
+    if(trialMoveFrame!==null){cancelAnimationFrame(trialMoveFrame);trialMoveFrame=null;}
+    lastTrialFrame=0;trialSparks=[];
+  }
+  function animateTrialSparks(timestamp){
+    if(!modal||!modal.classList.contains('is-open')){trialMoveFrame=null;lastTrialFrame=0;return;}
+    const dt=lastTrialFrame?Math.min((timestamp-lastTrialFrame)/1000,.04):0;
+    lastTrialFrame=timestamp;
+    const size=42,maxX=Math.max(0,window.innerWidth-size),maxY=Math.max(0,window.innerHeight-size);
+    trialSparks.forEach(item=>{
+      if(item.spark.disabled)return;
+      item.x+=item.vx*dt;item.y+=item.vy*dt;
+      if(item.x<=0||item.x>=maxX){item.vx*=-1;item.x=Math.max(0,Math.min(maxX,item.x));}
+      if(item.y<=0||item.y>=maxY){item.vy*=-1;item.y=Math.max(0,Math.min(maxY,item.y));}
+      item.spark.style.left=item.x+'px';item.spark.style.top=item.y+'px';
+    });
+    trialMoveFrame=requestAnimationFrame(animateTrialSparks);
   }
   function resetTrial(){
     if(!modal)return;
-    stopTrialMotion();caught=0;const arena=modal.querySelector('.birthday-arena');arena.innerHTML='';
+    stopTrialMotion();caught=0;const arena=modal.querySelector('.birthday-arena');arena.innerHTML='';trialSparks=[];
     modal.querySelector('.birthday-progress span').style.width='0%';
     modal.querySelector('.birthday-progress-label').textContent='Огоньки: 0 / 5';
     for(let index=0;index<5;index++){
       const spark=document.createElement('button');spark.type='button';spark.className='birthday-target';spark.textContent='✦';
-      spark.setAttribute('aria-label','Поймать огонёк '+(index+1));moveTrialSpark(spark);
+      spark.setAttribute('aria-label','Поймать огонёк '+(index+1));
+      const size=42,x=Math.random()*Math.max(1,window.innerWidth-size),y=Math.random()*Math.max(1,window.innerHeight-size);
+      spark.style.left=x+'px';spark.style.top=y+'px';
+      const angle=Math.random()*Math.PI*2,speed=360+Math.random()*300;
+      const item={spark,x,y,vx:Math.cos(angle)*speed,vy:Math.sin(angle)*speed};trialSparks.push(item);
       spark.addEventListener('click',()=>{
         if(spark.disabled)return;spark.disabled=true;spark.classList.add('caught');caught++;
         modal.querySelector('.birthday-progress span').style.width=(caught*20)+'%';
@@ -156,11 +172,9 @@
       });
       arena.appendChild(spark);
     }
-    trialMoveTimer=setInterval(()=>{
-      arena.querySelectorAll('.birthday-target:not(:disabled)').forEach(moveTrialSpark);
-    },420);
+    if(modal.classList.contains('is-open'))trialMoveFrame=requestAnimationFrame(animateTrialSparks);
   }
-  function openFinale(){buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>modal.classList.add('is-open'));}
+  function openFinale(){buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>{modal.classList.add('is-open');stopTrialMotion();trialMoveFrame=requestAnimationFrame(animateTrialSparks);});}
   function makeHud(){
     if(hud)return hud;hud=document.createElement('button');hud.type='button';hud.className='birthday-hunt-hud';hud.setAttribute('aria-live','polite');
     hud.addEventListener('click',()=>{if(found.length===TOTAL)openFinale();else showToast('Ищи едва заметные искры на трёх страницах: главной, вики и «Как начать».');});
