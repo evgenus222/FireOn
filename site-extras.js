@@ -174,7 +174,7 @@
     }
     if(modal.classList.contains('is-open'))trialMoveFrame=requestAnimationFrame(animateTrialSparks);
   }
-  function openFinale(){buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>{modal.classList.add('is-open');stopTrialMotion();trialMoveFrame=requestAnimationFrame(animateTrialSparks);});}
+  function openFinale(){buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>{modal.classList.add('is-open');trialMoveFrame=requestAnimationFrame(animateTrialSparks);});}
   function makeHud(){
     if(hud)return hud;hud=document.createElement('button');hud.type='button';hud.className='birthday-hunt-hud';hud.setAttribute('aria-live','polite');
     hud.addEventListener('click',()=>{if(found.length===TOTAL)openFinale();else showToast('Ищи едва заметные искры на трёх страницах: главной, вики и «Как начать».');});
