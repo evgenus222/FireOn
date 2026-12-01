@@ -90,7 +90,7 @@
   function buildModal(){
     if(modal)return modal;
     modal=document.createElement('div');modal.className='birthday-egg';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-label','Поздравление FIREON');
-    modal.innerHTML=\`
+    modal.innerHTML=`
       <section class="birthday-card">
         <button class="birthday-close" type="button" aria-label="Закрыть">×</button>
         <div class="birthday-spark" aria-hidden="true">✦</div>
@@ -112,7 +112,7 @@
           <div class="birthday-date">7 ДЕКАБРЯ · СОЗДАТЕЛЬ FIREON</div>
           <button class="birthday-action birthday-again" type="button">Посмотреть ещё раз</button>
         </div>
-      </section>\`;
+      </section>`;
     document.body.appendChild(modal);
     const close=()=>{modal.classList.remove('is-open');document.body.classList.remove('birthday-open');};
     modal.querySelector('.birthday-close').addEventListener('click',close);
