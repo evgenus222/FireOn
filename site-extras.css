@@ -335,3 +335,20 @@ body.birthday-open{overflow:hidden}
 }
 .hero-mascot:focus-visible{outline:2px solid #ff9a51;outline-offset:8px;border-radius:12px}
 @media(prefers-reduced-motion:reduce){.hero-mascot.fox-secret-tap{animation:none}}
+
+/* Birthday easter egg: interactive spark trial */
+.birthday-card [hidden]{display:none!important}
+.birthday-intro p,.birthday-instruction{max-width:360px;margin:14px auto 22px;color:#c9c0ba;font-size:14px;line-height:1.8}
+.birthday-action{min-height:44px;padding:11px 20px;border:1px solid rgba(255,151,82,.5);border-radius:12px;background:linear-gradient(135deg,#ff7a1a,#d94b00);color:#fff;font:700 13px Inter, sans-serif;cursor:pointer;box-shadow:0 8px 28px rgba(255,106,0,.2);transition:transform .2s,filter .2s}
+.birthday-action:hover{transform:translateY(-2px);filter:brightness(1.12)}
+.birthday-progress{height:6px;margin:18px auto 8px;max-width:320px;overflow:hidden;border-radius:20px;background:#30252a}
+.birthday-progress span{display:block;width:0;height:100%;border-radius:20px;background:linear-gradient(90deg,#ff6a00,#ffd36b);transition:width .25s}
+.birthday-progress-label{margin-bottom:12px;color:#ffbd82;font-size:11px;font-weight:800;letter-spacing:.08em}
+.birthday-arena{position:relative;width:min(100%,340px);height:190px;margin:0 auto;border:1px solid rgba(255,147,75,.18);border-radius:16px;overflow:hidden;background:radial-gradient(ellipse at center,rgba(255,106,0,.12),rgba(8,7,10,.55) 72%);touch-action:manipulation}
+.birthday-target{position:absolute;display:grid;place-items:center;width:42px;height:42px;padding:0;border:1px solid rgba(255,201,125,.55);border-radius:50%;background:radial-gradient(circle,#fff8c7 0 8%,#ffc24b 25%,#ff6a00 54%,rgba(255,106,0,.08) 72%);color:#fff8d8;font-size:24px;line-height:1;cursor:pointer;transform:translate(-50%,-50%);filter:drop-shadow(0 0 13px #ff7b24);animation:birthday-target-pulse .7s ease-in-out infinite alternate}
+.birthday-target.caught{transform:translate(-50%,-50%) scale(1.8);opacity:0;transition:.18s}
+.birthday-big-spark{font-size:52px;margin-bottom:8px}
+.birthday-finale .birthday-action{margin-top:22px}
+@keyframes birthday-target-pulse{from{scale:.88;filter:brightness(.9) drop-shadow(0 0 8px #ff7b24)}to{scale:1.12;filter:brightness(1.25) drop-shadow(0 0 18px #ff7b24)}}
+@media(max-width:520px){.birthday-card{max-height:calc(100dvh - 28px);overflow-y:auto;padding:42px 20px 26px}.birthday-arena{height:170px}.birthday-intro p,.birthday-instruction{font-size:13px}}
+@media(prefers-reduced-motion:reduce){.birthday-target,.birthday-target.caught{animation:none;transition:none}}
