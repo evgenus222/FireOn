@@ -72,7 +72,7 @@
 
 /* FIREON birthday easter egg: collect hidden sparks across the public site */
 (function(){
-  const TOTAL=8, STORAGE_KEY='fireon_birthday_sparks_v2';
+  const TOTAL=8, STORAGE_KEY='fireon_birthday_sparks_v3';
   const page=document.body.classList.contains('page-home')?'home':document.body.classList.contains('page-wiki')?'wiki':document.body.classList.contains('page-join')?'join':document.body.classList.contains('page-updates')?'updates':'';
   if(!page)return;
   const placements={
