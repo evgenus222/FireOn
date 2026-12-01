@@ -72,18 +72,17 @@
 
 /* FIREON birthday easter egg: collect hidden sparks across the public site */
 (function(){
-  const TOTAL=8, STORAGE_KEY='fireon_birthday_sparks_v3';
-  const page=document.body.classList.contains('page-home')?'home':document.body.classList.contains('page-wiki')?'wiki':document.body.classList.contains('page-join')?'join':document.body.classList.contains('page-updates')?'updates':'';
+  const TOTAL=6, STORAGE_KEY='fireon_birthday_sparks_v4';
+  const page=document.body.classList.contains('page-home')?'home':document.body.classList.contains('page-wiki')?'wiki':document.body.classList.contains('page-join')?'join':'';
   if(!page)return;
   const placements={
     home:[['.hero-section','top:29%;right:13%'],['.origins-preview-grid','bottom:12%;left:8%']],
     wiki:[['.wiki-intro','top:48%;right:9%'],['.wiki-layout','top:34%;left:3%']],
-    join:[['.join-hero','top:56%;right:11%'],['.steps-grid','bottom:9%;right:7%']],
-    updates:[['.subpage-hero','top:48%;left:9%'],['.updates-page-content','top:18%;right:5%']]
+    join:[['.join-hero','top:56%;right:11%'],['.steps-grid','bottom:9%;right:7%']]
   };
   let found=[];
   try{found=JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]');if(!Array.isArray(found))found=[];}catch(e){found=[];}
-  const validIds=new Set(['home-1','home-2','wiki-1','wiki-2','join-1','join-2','updates-1','updates-2']);
+  const validIds=new Set(['home-1','home-2','wiki-1','wiki-2','join-1','join-2']);
   found=found.filter(id=>validIds.has(id));
   let modal=null,hud=null,toastTimer=null;
   function save(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(found));}catch(e){}}
