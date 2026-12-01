@@ -136,21 +136,8 @@
   let caught=0,trialMoveFrame=null,lastTrialFrame=0,trialSparks=[];
   function stopTrialMotion(){
     if(trialMoveFrame!==null){cancelAnimationFrame(trialMoveFrame);trialMoveFrame=null;}
+    trialSparks.forEach(item=>{if(item.animation)item.animation.cancel();});
     lastTrialFrame=0;trialSparks=[];
-  }
-  function animateTrialSparks(timestamp){
-    if(!modal||!modal.classList.contains('is-open')){trialMoveFrame=null;lastTrialFrame=0;return;}
-    const dt=lastTrialFrame?Math.min((timestamp-lastTrialFrame)/1000,.04):0;
-    lastTrialFrame=timestamp;
-    const size=42,maxX=Math.max(0,window.innerWidth-size),maxY=Math.max(0,window.innerHeight-size);
-    trialSparks.forEach(item=>{
-      if(item.spark.disabled)return;
-      item.x+=item.vx*dt;item.y+=item.vy*dt;
-      if(item.x<=0||item.x>=maxX){item.vx*=-1;item.x=Math.max(0,Math.min(maxX,item.x));}
-      if(item.y<=0||item.y>=maxY){item.vy*=-1;item.y=Math.max(0,Math.min(maxY,item.y));}
-      item.spark.style.left=item.x+'px';item.spark.style.top=item.y+'px';
-    });
-    trialMoveFrame=requestAnimationFrame(animateTrialSparks);
   }
   function resetTrial(){
     if(!modal)return;
@@ -162,8 +149,21 @@
       spark.setAttribute('aria-label','Поймать огонёк '+(index+1));
       const size=42,x=Math.random()*Math.max(1,window.innerWidth-size),y=Math.random()*Math.max(1,window.innerHeight-size);
       spark.style.left=x+'px';spark.style.top=y+'px';
-      const angle=Math.random()*Math.PI*2,speed=360+Math.random()*300;
-      const item={spark,x,y,vx:Math.cos(angle)*speed,vy:Math.sin(angle)*speed};trialSparks.push(item);
+      const points=[{left:x,top:y}];
+      for(let point=1;point<5;point++){
+        points.push({
+          left:Math.random()*Math.max(1,window.innerWidth-size),
+          top:Math.random()*Math.max(1,window.innerHeight-size)
+        });
+      }
+      const keyframes=points.map(point=>({left:point.left+'px',top:point.top+'px'}));
+      const animation=spark.animate(keyframes,{
+        duration:6500+Math.random()*6500,
+        iterations:Infinity,
+        direction:'alternate',
+        easing:'ease-in-out'
+      });
+      const item={spark,animation};trialSparks.push(item);
       spark.addEventListener('click',()=>{
         if(spark.disabled)return;spark.disabled=true;spark.classList.add('caught');caught++;
         modal.querySelector('.birthday-progress span').style.width=(caught*20)+'%';
@@ -172,9 +172,8 @@
       });
       arena.appendChild(spark);
     }
-    if(modal.classList.contains('is-open'))trialMoveFrame=requestAnimationFrame(animateTrialSparks);
   }
-  function openFinale(){buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>{modal.classList.add('is-open');trialMoveFrame=requestAnimationFrame(animateTrialSparks);});}
+  function openFinale(){buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>{modal.classList.add('is-open');});}
   function makeHud(){
     if(hud)return hud;hud=document.createElement('button');hud.type='button';hud.className='birthday-hunt-hud';hud.setAttribute('aria-live','polite');
     hud.addEventListener('click',()=>{if(found.length===TOTAL)openFinale();else showToast('Ищи едва заметные искры на трёх страницах: главной, вики и «Как начать».');});
