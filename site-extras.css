@@ -380,3 +380,9 @@ body.birthday-open{overflow:hidden}
 .birthday-hidden-spark.is-found{opacity:0;pointer-events:none}
 .birthday-prize{margin:20px auto 0!important;padding:12px 14px;max-width:360px;border:1px solid rgba(125,190,255,.25);border-radius:12px;background:rgba(74,135,205,.08);color:#c8e3ff!important;font-size:13px!important}
 @media(hover:none){.birthday-hidden-spark{opacity:.2;color:rgba(255,174,112,.2)}}
+
+/* Winter snowfall across FIREON pages */
+.fireon-snowfall{position:fixed;inset:0;z-index:8500;overflow:hidden;pointer-events:none}
+.fireon-snowflake{position:absolute;top:-12px;width:var(--snow-size);height:var(--snow-size);border-radius:50%;background:#e8f4ff;opacity:var(--snow-opacity);box-shadow:0 0 5px rgba(205,230,255,.35);animation:fireon-snowfall var(--snow-duration) linear var(--snow-delay) infinite}
+@keyframes fireon-snowfall{0%{transform:translate3d(0,-5vh,0)}50%{transform:translate3d(var(--snow-drift),52vh,0)}100%{transform:translate3d(calc(var(--snow-drift) * -0.35),110vh,0)}}
+@media(prefers-reduced-motion:reduce){.fireon-snowfall{display:none}}
