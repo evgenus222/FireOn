@@ -124,30 +124,41 @@
     modal=document.createElement('div');modal.className='birthday-egg';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-label','Финальное испытание FIREON');
     modal.innerHTML='<section class="birthday-card"><button class="birthday-close" type="button" aria-label="Закрыть">×</button><div class="birthday-intro"><div class="birthday-spark" aria-hidden="true">✦</div><div class="birthday-kicker">FIREON / SECRET UNLOCKED</div><h2>Все искры <span>найдены.</span></h2><p>Ты собрал все восемь искр. Но последняя тайна откроется только тому, кто сможет вернуть свет пяти маленьким огонькам.</p><div class="birthday-rule"></div><p class="birthday-instruction">Лови появляющиеся искры в этой области. Их всего пять!</p><div class="birthday-arena" aria-label="Поле финального испытания"></div><div class="birthday-progress"><span></span></div><div class="birthday-progress-label" aria-live="polite">Огоньки: 0 / 5</div></div><div class="birthday-finale" hidden><div class="birthday-spark birthday-big-spark" aria-hidden="true">✦</div><div class="birthday-kicker">FIREON / BIRTHDAY QUEST COMPLETE</div><h2>Ты нашёл <span>все искры!</span></h2><div class="birthday-rule"></div><p>Когда-то всё началось с одной идеи. Теперь это целый мир, в котором появляются истории, приключения и новые искорки.</p><p class="birthday-main">Ты прошёл тайный квест FIREON и зажёг праздничный огонь!</p><div class="birthday-sign">С днём рождения, <strong>_EvgeNus_</strong>!</div><div class="birthday-date">7 ДЕКАБРЯ · СОЗДАТЕЛЬ FIREON</div><p class="birthday-prize">🎁 Сделай скриншот этого поздравления и отправь его _EvgeNus_. В награду получишь праздничный голубой ник на сервере!</p><button class="birthday-action birthday-again" type="button">Посмотреть ещё раз</button></div></section>';
     document.body.appendChild(modal);
-    const close=()=>{modal.classList.remove('is-open');document.body.classList.remove('birthday-open');};
+    const close=()=>{stopTrialMotion();modal.classList.remove('is-open');document.body.classList.remove('birthday-open');};
     modal.querySelector('.birthday-close').addEventListener('click',close);
     modal.addEventListener('click',e=>{if(e.target===modal)close();});
     modal.querySelector('.birthday-again').addEventListener('click',()=>{modal.querySelector('.birthday-finale').hidden=true;modal.querySelector('.birthday-intro').hidden=false;resetTrial();});
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('is-open'))close();});
     resetTrial();return modal;
   }
-  let caught=0;
+  let caught=0,trialMoveTimer=null;
+  function moveTrialSpark(spark){
+    const pad=30;
+    spark.style.left=(pad+Math.random()*(window.innerWidth-pad*2))+'px';
+    spark.style.top=(pad+Math.random()*(window.innerHeight-pad*2))+'px';
+  }
+  function stopTrialMotion(){
+    if(trialMoveTimer){clearInterval(trialMoveTimer);trialMoveTimer=null;}
+  }
   function resetTrial(){
     if(!modal)return;
-    caught=0;const arena=modal.querySelector('.birthday-arena');arena.innerHTML='';
+    stopTrialMotion();caught=0;const arena=modal.querySelector('.birthday-arena');arena.innerHTML='';
     modal.querySelector('.birthday-progress span').style.width='0%';
     modal.querySelector('.birthday-progress-label').textContent='Огоньки: 0 / 5';
-    [[18,28],[76,24],[48,70],[82,72],[27,76]].forEach((p,index)=>{
+    for(let index=0;index<5;index++){
       const spark=document.createElement('button');spark.type='button';spark.className='birthday-target';spark.textContent='✦';
-      spark.setAttribute('aria-label','Поймать огонёк '+(index+1));spark.style.left=p[0]+'%';spark.style.top=p[1]+'%';
+      spark.setAttribute('aria-label','Поймать огонёк '+(index+1));moveTrialSpark(spark);
       spark.addEventListener('click',()=>{
         if(spark.disabled)return;spark.disabled=true;spark.classList.add('caught');caught++;
         modal.querySelector('.birthday-progress span').style.width=(caught*20)+'%';
         modal.querySelector('.birthday-progress-label').textContent='Огоньки: '+caught+' / 5';
-        if(caught===5)setTimeout(()=>{modal.querySelector('.birthday-intro').hidden=true;modal.querySelector('.birthday-finale').hidden=false;},350);
+        if(caught===5){stopTrialMotion();setTimeout(()=>{modal.querySelector('.birthday-intro').hidden=true;modal.querySelector('.birthday-finale').hidden=false;},350);}
       });
       arena.appendChild(spark);
-    });
+    }
+    trialMoveTimer=setInterval(()=>{
+      arena.querySelectorAll('.birthday-target:not(:disabled)').forEach(moveTrialSpark);
+    },420);
   }
   function openFinale(){buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>modal.classList.add('is-open'));}
   function makeHud(){
