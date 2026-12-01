@@ -72,39 +72,95 @@
 
 /* FIREON birthday easter egg: discover it by tapping the fox mascot */
 (function(){
-  const clicks=[];
-  let modal;
+  const taps=[];
+  let modal=null;
+  let openedAt=0;
+  let collected=0;
+  let activeSpark=null;
   function build(){
     if(modal)return modal;
     modal=document.createElement('div');
     modal.className='birthday-egg';
     modal.setAttribute('role','dialog');
     modal.setAttribute('aria-modal','true');
-    modal.setAttribute('aria-label','Секретное поздравление');
+    modal.setAttribute('aria-label','Секретное испытание FIREON');
     modal.innerHTML=`
-      <div class="birthday-card">
+      <section class="birthday-card">
         <button class="birthday-close" type="button" aria-label="Закрыть">×</button>
-        <div class="birthday-spark">✦</div>
-        <div class="birthday-kicker">FIREON / SECRET FOUND</div>
-        <h2>Седьмая <span>искра.</span></h2>
-        <div class="birthday-rule"></div>
-        <p>У каждого огня есть тот, кто зажёг его первым.</p>
-        <p>Когда-то одна идея стала целым миром. В нём появились истории, приключения, встречи и новые искорки.</p>
-        <p class="birthday-main">Этот огонь горит в честь своего создателя.</p>
-        <div class="birthday-sign">С днём рождения, <strong>_EvgeNus_</strong>!</div>
-        <div class="birthday-date">7 ДЕКАБРЯ · СОЗДАТЕЛЬ FIREON</div>
-      </div>`;
+        <div class="birthday-spark" aria-hidden="true">✦</div>
+        <div class="birthday-kicker">FIREON / HIDDEN TRIAL</div>
+        <div class="birthday-intro">
+          <h2>Ты нашёл <span>искорку.</span></h2>
+          <p>Но она слишком слаба, чтобы зажечь большой огонь. Помоги ей собрать ещё пять искр.</p>
+          <button class="birthday-action birthday-begin" type="button">Начать испытание</button>
+        </div>
+        <div class="birthday-game" hidden>
+          <h2>Собери <span>пламя.</span></h2>
+          <p class="birthday-instruction">Нажимай на появляющиеся искры, пока огонь не разгорелся.</p>
+          <div class="birthday-progress" aria-label="Прогресс"><span></span></div>
+          <div class="birthday-progress-label" aria-live="polite">Искры: 0 / 5</div>
+          <div class="birthday-arena" aria-label="Поле для сбора искр"></div>
+        </div>
+        <div class="birthday-finale" hidden>
+          <div class="birthday-spark birthday-big-spark" aria-hidden="true">✦</div>
+          <div class="birthday-kicker">SECRET UNLOCKED</div>
+          <h2>Седьмая <span>искра.</span></h2>
+          <div class="birthday-rule"></div>
+          <p>У каждого огня есть тот, кто зажёг его первым.</p>
+          <p>Одна идея стала целым миром, в котором появились истории, приключения и новые искорки.</p>
+          <p class="birthday-main">И этот огонь продолжает гореть благодаря тебе.</p>
+          <div class="birthday-sign">С днём рождения, <strong>_EvgeNus_</strong>!</div>
+          <div class="birthday-date">7 ДЕКАБРЯ · СОЗДАТЕЛЬ FIREON</div>
+          <button class="birthday-action birthday-again" type="button">Пройти ещё раз</button>
+        </div>
+      </section>`;
     document.body.appendChild(modal);
     const close=()=>{modal.classList.remove('is-open');document.body.classList.remove('birthday-open');};
     modal.querySelector('.birthday-close').addEventListener('click',close);
-    modal.addEventListener('click',e=>{if(e.target===modal)close();});
-    document.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
+    modal.addEventListener('click',e=>{if(e.target===modal&&Date.now()-openedAt>450)close();});
+    modal.querySelector('.birthday-begin').addEventListener('click',startTrial);
+    modal.querySelector('.birthday-again').addEventListener('click',startTrial);
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('is-open'))close();});
     return modal;
+  }
+  function startTrial(){
+    collected=0;
+    const intro=modal.querySelector('.birthday-intro');
+    const game=modal.querySelector('.birthday-game');
+    const finale=modal.querySelector('.birthday-finale');
+    intro.hidden=true;finale.hidden=true;game.hidden=false;
+    const arena=modal.querySelector('.birthday-arena');
+    const progress=modal.querySelector('.birthday-progress span');
+    const label=modal.querySelector('.birthday-progress-label');
+    arena.innerHTML='';
+    function spawnSpark(){
+      if(collected>=5){
+        game.hidden=true;finale.hidden=false;return;
+      }
+      if(activeSpark)activeSpark.remove();
+      const spark=document.createElement('button');
+      spark.type='button';spark.className='birthday-target';
+      spark.textContent='✦';spark.setAttribute('aria-label','Поймать искру');
+      spark.style.left=(12+Math.random()*76)+'%';
+      spark.style.top=(14+Math.random()*68)+'%';
+      spark.addEventListener('click',()=>{
+        collected++;
+        label.textContent='Искры: '+collected+' / 5';
+        progress.style.width=(collected*20)+'%';
+        spark.classList.add('caught');
+        activeSpark=null;
+        if(collected>=5){setTimeout(()=>{game.hidden=true;finale.hidden=false;},180);}
+        else setTimeout(spawnSpark,180);
+      },{once:true});
+      activeSpark=spark;arena.appendChild(spark);
+    }
+    spawnSpark();
   }
   function reveal(){
     build();
-    modal.classList.add('is-open');
+    openedAt=Date.now();
     document.body.classList.add('birthday-open');
+    requestAnimationFrame(()=>modal.classList.add('is-open'));
   }
   const fox=document.querySelector('.hero-mascot');
   if(!fox)return;
@@ -112,15 +168,14 @@
   fox.tabIndex=0;
   fox.setAttribute('role','button');
   fox.setAttribute('aria-label','Лиса FIREON. Найди семь искр.');
-  fox.removeAttribute('title');
   function tap(){
     const now=Date.now();
-    clicks.push(now);
-    while(clicks.length&&now-clicks[0]>5000)clicks.shift();
+    taps.push(now);
+    while(taps.length&&now-taps[0]>5000)taps.shift();
     fox.classList.remove('fox-secret-tap');
     void fox.offsetWidth;
     fox.classList.add('fox-secret-tap');
-    if(clicks.length>=7){clicks.length=0;reveal();}
+    if(taps.length>=7){taps.length=0;reveal();}
   }
   fox.addEventListener('click',tap);
   fox.addEventListener('keydown',e=>{
