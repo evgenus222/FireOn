@@ -128,7 +128,7 @@
     modal.appendChild(arenaLayer);
     const close=()=>{stopTrialMotion();modal.classList.remove('is-open');document.body.classList.remove('birthday-open');};
     modal.querySelector('.birthday-close').addEventListener('click',close);
-    modal.addEventListener('click',e=>{if(e.target===modal)close();});
+    // Клик мимо огонька не закрывает испытание: закрытие только крестиком или Escape.
     modal.querySelector('.birthday-again').addEventListener('click',()=>{modal.querySelector('.birthday-finale').hidden=true;modal.querySelector('.birthday-intro').hidden=false;resetTrial();});
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('is-open'))close();});
     resetTrial();return modal;
