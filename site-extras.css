@@ -354,8 +354,8 @@ body.birthday-open{overflow:hidden}
 @media(prefers-reduced-motion:reduce){.birthday-target,.birthday-target.caught{animation:none;transition:none}}
 
 /* Birthday spark hunt across all public pages */
-.birthday-hidden-spark{position:absolute;z-index:8;display:grid;place-items:center;width:25px;height:25px;padding:0;border:1px solid rgba(255,199,112,.65);border-radius:50%;background:radial-gradient(circle,#fffbd7 0 8%,#ffc34f 28%,#ff6a00 62%,rgba(255,106,0,.08) 76%);color:#fff8d8;font-size:15px;line-height:1;cursor:pointer;filter:drop-shadow(0 0 9px #ff8a2c);animation:birthday-hidden-pulse 1.15s ease-in-out infinite alternate;transition:opacity .25s,transform .25s;touch-action:manipulation}
-.birthday-hidden-spark:hover,.birthday-hidden-spark:focus-visible{transform:scale(1.35);outline:2px solid #ffd08a;outline-offset:4px}
+.birthday-hidden-spark{opacity:.42;position:absolute;z-index:8;display:grid;place-items:center;width:25px;height:25px;padding:0;border:1px solid rgba(255,199,112,.65);border-radius:50%;background:radial-gradient(circle,#fffbd7 0 8%,#ffc34f 28%,#ff6a00 62%,rgba(255,106,0,.08) 76%);color:#fff8d8;font-size:15px;line-height:1;cursor:pointer;filter:drop-shadow(0 0 9px #ff8a2c);animation:birthday-hidden-pulse 1.15s ease-in-out infinite alternate;transition:opacity .25s,transform .25s;touch-action:manipulation}
+.birthday-hidden-spark:hover,.birthday-hidden-spark:focus-visible{opacity:.95;transform:scale(1.35);outline:2px solid #ffd08a;outline-offset:4px}
 .birthday-hidden-spark.is-found{opacity:0;pointer-events:none;animation:none}
 .birthday-hunt-hud{position:fixed;z-index:9000;right:18px;bottom:18px;padding:10px 14px;border:1px solid rgba(255,151,82,.35);border-radius:30px;background:rgba(15,12,15,.92);color:#ffc18e;font:700 11px Inter,sans-serif;letter-spacing:.04em;box-shadow:0 6px 24px #0008;backdrop-filter:blur(10px);cursor:pointer}
 .birthday-hunt-hud.is-complete{border-color:#ff9b4b;background:linear-gradient(120deg,#29170f,#171016);color:#ffe0a6;box-shadow:0 0 24px #ff6a0040}
