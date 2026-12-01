@@ -324,3 +324,14 @@ body.birthday-open{overflow:hidden}
 @keyframes birthday-drift{0%,100%{transform:translateY(0) rotate(0);opacity:.45}50%{transform:translateY(-9px) rotate(35deg);opacity:1}}
 @media(max-width:520px){.birthday-card{padding:42px 24px 30px;border-radius:19px}.birthday-card p{font-size:13px}.birthday-sign strong{font-size:21px}}
 @media(prefers-reduced-motion:reduce){.birthday-card,.birthday-spark,.birthday-card:before,.birthday-card:after{animation:none;transition:none}}
+
+
+/* Subtle response when discovering the birthday secret on the homepage fox */
+.hero-mascot.fox-secret-tap{animation:fox-secret-spark .38s ease}
+@keyframes fox-secret-spark{
+  0%{transform:translateY(0) scale(1);filter:drop-shadow(0 0 0 rgba(255,106,0,0))}
+  45%{transform:translateY(-5px) scale(1.025);filter:drop-shadow(0 0 18px rgba(255,106,0,.7))}
+  100%{transform:translateY(0) scale(1);filter:drop-shadow(0 0 0 rgba(255,106,0,0))}
+}
+.hero-mascot:focus-visible{outline:2px solid #ff9a51;outline-offset:8px;border-radius:12px}
+@media(prefers-reduced-motion:reduce){.hero-mascot.fox-secret-tap{animation:none}}

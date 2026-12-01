@@ -70,7 +70,7 @@
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initEasterEgg);else initEasterEgg();
 })();
 
-/* FIREON birthday easter egg: seven clicks on the fox logo */
+/* FIREON birthday easter egg: discover it by tapping the fox mascot */
 (function(){
   const clicks=[];
   let modal;
@@ -90,7 +90,7 @@
         <div class="birthday-rule"></div>
         <p>У каждого огня есть тот, кто зажёг его первым.</p>
         <p>Когда-то одна идея стала целым миром. В нём появились истории, приключения, встречи и новые искорки.</p>
-        <p class="birthday-main">Сегодня этот огонь горит в честь своего создателя.</p>
+        <p class="birthday-main">Этот огонь горит в честь своего создателя.</p>
         <div class="birthday-sign">С днём рождения, <strong>_EvgeNus_</strong>!</div>
         <div class="birthday-date">7 ДЕКАБРЯ · СОЗДАТЕЛЬ FIREON</div>
       </div>`;
@@ -106,16 +106,24 @@
     modal.classList.add('is-open');
     document.body.classList.add('birthday-open');
   }
-  document.querySelectorAll('.brand-logo').forEach(logo=>{
-    logo.style.cursor='pointer';
-    logo.setAttribute('title','');
-    logo.addEventListener('click',e=>{
-      const isHome=/(?:^|\\/)index\\.html$/.test(location.pathname)||location.pathname.endsWith('/');
-      if(isHome)e.preventDefault();
-      const now=Date.now();
-      clicks.push(now);
-      while(clicks.length && now-clicks[0]>4500)clicks.shift();
-      if(clicks.length>=7){clicks.length=0;reveal();}
-    });
+  const fox=document.querySelector('.hero-mascot');
+  if(!fox)return;
+  fox.style.cursor='pointer';
+  fox.tabIndex=0;
+  fox.setAttribute('role','button');
+  fox.setAttribute('aria-label','Лиса FIREON. Найди семь искр.');
+  fox.removeAttribute('title');
+  function tap(){
+    const now=Date.now();
+    clicks.push(now);
+    while(clicks.length&&now-clicks[0]>5000)clicks.shift();
+    fox.classList.remove('fox-secret-tap');
+    void fox.offsetWidth;
+    fox.classList.add('fox-secret-tap');
+    if(clicks.length>=7){clicks.length=0;reveal();}
+  }
+  fox.addEventListener('click',tap);
+  fox.addEventListener('keydown',e=>{
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();tap();}
   });
 })();
