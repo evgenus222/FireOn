@@ -110,7 +110,8 @@
     logo.style.cursor='pointer';
     logo.setAttribute('title','');
     logo.addEventListener('click',e=>{
-      e.preventDefault();
+      const isHome=/(?:^|\\/)index\\.html$/.test(location.pathname)||location.pathname.endsWith('/');
+      if(isHome)e.preventDefault();
       const now=Date.now();
       clicks.push(now);
       while(clicks.length && now-clicks[0]>4500)clicks.shift();
