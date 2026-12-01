@@ -70,115 +70,87 @@
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initEasterEgg);else initEasterEgg();
 })();
 
-/* FIREON birthday easter egg: discover it by tapping the fox mascot */
+/* FIREON birthday easter egg: collect hidden sparks across the public site */
 (function(){
-  const taps=[];
-  let modal=null;
-  let openedAt=0;
-  let collected=0;
-  let activeSpark=null;
-  function build(){
+  const TOTAL=8, STORAGE_KEY='fireon_birthday_sparks_v2';
+  const page=document.body.classList.contains('page-home')?'home':document.body.classList.contains('page-wiki')?'wiki':document.body.classList.contains('page-join')?'join':document.body.classList.contains('page-updates')?'updates':'';
+  if(!page)return;
+  const placements={
+    home:[['.hero-section','top:29%;right:13%'],['.origins-preview-grid','bottom:12%;left:8%']],
+    wiki:[['.wiki-intro','top:48%;right:9%'],['.wiki-layout','top:34%;left:3%']],
+    join:[['.join-hero','top:56%;right:11%'],['.steps-grid','bottom:9%;right:7%']],
+    updates:[['.subpage-hero','top:48%;left:9%'],['.updates-page-content','top:18%;right:5%']]
+  };
+  let found=[];
+  try{found=JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]');if(!Array.isArray(found))found=[];}catch(e){found=[];}
+  const validIds=new Set(['home-1','home-2','wiki-1','wiki-2','join-1','join-2','updates-1','updates-2']);
+  found=found.filter(id=>validIds.has(id));
+  let modal=null,hud=null,toastTimer=null;
+  function save(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(found));}catch(e){}}
+  function buildModal(){
     if(modal)return modal;
-    modal=document.createElement('div');
-    modal.className='birthday-egg';
-    modal.setAttribute('role','dialog');
-    modal.setAttribute('aria-modal','true');
-    modal.setAttribute('aria-label','Секретное испытание FIREON');
+    modal=document.createElement('div');modal.className='birthday-egg';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-label','Поздравление FIREON');
     modal.innerHTML=`
       <section class="birthday-card">
         <button class="birthday-close" type="button" aria-label="Закрыть">×</button>
         <div class="birthday-spark" aria-hidden="true">✦</div>
-        <div class="birthday-kicker">FIREON / HIDDEN TRIAL</div>
+        <div class="birthday-kicker">FIREON / SECRET UNLOCKED</div>
         <div class="birthday-intro">
-          <h2>Ты нашёл <span>искорку.</span></h2>
-          <p>Но она слишком слаба, чтобы зажечь большой огонь. Помоги ей собрать ещё пять искр.</p>
-          <button class="birthday-action birthday-begin" type="button">Начать испытание</button>
-        </div>
-        <div class="birthday-game" hidden>
-          <h2>Собери <span>пламя.</span></h2>
-          <p class="birthday-instruction">Нажимай на появляющиеся искры, пока огонь не разгорелся.</p>
-          <div class="birthday-progress" aria-label="Прогресс"><span></span></div>
-          <div class="birthday-progress-label" aria-live="polite">Искры: 0 / 5</div>
-          <div class="birthday-arena" aria-label="Поле для сбора искр"></div>
+          <h2>Все искры <span>найдены.</span></h2>
+          <p>Ты прошёлся по всему FIREON и собрал огонь по частицам. Остался последний шаг.</p>
+          <div class="birthday-rule"></div><p class="birthday-main">Готов зажечь его?</p>
+          <button class="birthday-action birthday-begin" type="button">Зажечь огонь</button>
         </div>
         <div class="birthday-finale" hidden>
           <div class="birthday-spark birthday-big-spark" aria-hidden="true">✦</div>
-          <div class="birthday-kicker">SECRET UNLOCKED</div>
+          <div class="birthday-kicker">A FIREON ORIGINAL</div>
           <h2>Седьмая <span>искра.</span></h2>
           <div class="birthday-rule"></div>
-          <p>У каждого огня есть тот, кто зажёг его первым.</p>
-          <p>Одна идея стала целым миром, в котором появились истории, приключения и новые искорки.</p>
-          <p class="birthday-main">И этот огонь продолжает гореть благодаря тебе.</p>
+          <p>Когда-то всё началось с одной идеи. Теперь это целый мир, в котором появляются истории, приключения и новые искорки.</p>
+          <p class="birthday-main">Но у каждого огня есть тот, кто зажёг его первым.</p>
           <div class="birthday-sign">С днём рождения, <strong>_EvgeNus_</strong>!</div>
           <div class="birthday-date">7 ДЕКАБРЯ · СОЗДАТЕЛЬ FIREON</div>
-          <button class="birthday-action birthday-again" type="button">Пройти ещё раз</button>
+          <button class="birthday-action birthday-again" type="button">Посмотреть ещё раз</button>
         </div>
       </section>`;
     document.body.appendChild(modal);
     const close=()=>{modal.classList.remove('is-open');document.body.classList.remove('birthday-open');};
     modal.querySelector('.birthday-close').addEventListener('click',close);
-    modal.addEventListener('click',e=>{if(e.target===modal&&Date.now()-openedAt>450)close();});
-    modal.querySelector('.birthday-begin').addEventListener('click',startTrial);
-    modal.querySelector('.birthday-again').addEventListener('click',startTrial);
+    modal.addEventListener('click',e=>{if(e.target===modal)close();});
+    modal.querySelector('.birthday-begin').addEventListener('click',()=>{modal.querySelector('.birthday-intro').hidden=true;modal.querySelector('.birthday-finale').hidden=false;});
+    modal.querySelector('.birthday-again').addEventListener('click',()=>{modal.querySelector('.birthday-finale').hidden=true;modal.querySelector('.birthday-intro').hidden=false;});
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('is-open'))close();});
     return modal;
   }
-  function startTrial(){
-    collected=0;
-    const intro=modal.querySelector('.birthday-intro');
-    const game=modal.querySelector('.birthday-game');
-    const finale=modal.querySelector('.birthday-finale');
-    intro.hidden=true;finale.hidden=true;game.hidden=false;
-    const arena=modal.querySelector('.birthday-arena');
-    const progress=modal.querySelector('.birthday-progress span');
-    const label=modal.querySelector('.birthday-progress-label');
-    arena.innerHTML='';
-    function spawnSpark(){
-      if(collected>=5){
-        game.hidden=true;finale.hidden=false;return;
-      }
-      if(activeSpark)activeSpark.remove();
-      const spark=document.createElement('button');
-      spark.type='button';spark.className='birthday-target';
-      spark.textContent='✦';spark.setAttribute('aria-label','Поймать искру');
-      spark.style.left=(12+Math.random()*76)+'%';
-      spark.style.top=(14+Math.random()*68)+'%';
-      spark.addEventListener('click',()=>{
-        collected++;
-        label.textContent='Искры: '+collected+' / 5';
-        progress.style.width=(collected*20)+'%';
-        spark.classList.add('caught');
-        activeSpark=null;
-        if(collected>=5){setTimeout(()=>{game.hidden=true;finale.hidden=false;},180);}
-        else setTimeout(spawnSpark,180);
-      },{once:true});
-      activeSpark=spark;arena.appendChild(spark);
-    }
-    spawnSpark();
+  function openFinale(){buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;document.body.classList.add('birthday-open');requestAnimationFrame(()=>modal.classList.add('is-open'));}
+  function makeHud(){
+    if(hud)return hud;
+    hud=document.createElement('button');hud.type='button';hud.className='birthday-hunt-hud';hud.setAttribute('aria-live','polite');
+    hud.addEventListener('click',()=>{if(found.length===TOTAL)openFinale();else showToast('Искорки спрятаны на разных страницах FIREON.');});
+    document.body.appendChild(hud);return hud;
   }
-  function reveal(){
-    build();
-    openedAt=Date.now();
-    document.body.classList.add('birthday-open');
-    requestAnimationFrame(()=>modal.classList.add('is-open'));
+  function updateHud(){if(!found.length)return;makeHud();hud.textContent=found.length===TOTAL?'✦ Огонь зажжён · открыть поздравление':'✦ Искры: '+found.length+' / '+TOTAL;hud.classList.toggle('is-complete',found.length===TOTAL);}
+  function showToast(message){
+    let toast=document.querySelector('.birthday-hunt-toast');
+    if(!toast){toast=document.createElement('div');toast.className='birthday-hunt-toast';toast.setAttribute('role','status');document.body.appendChild(toast);}
+    toast.textContent=message;toast.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove('show'),2400);
   }
-  const fox=document.querySelector('.hero-mascot');
-  if(!fox)return;
-  fox.style.cursor='pointer';
-  fox.tabIndex=0;
-  fox.setAttribute('role','button');
-  fox.setAttribute('aria-label','Лиса FIREON. Найди семь искр.');
-  function tap(){
-    const now=Date.now();
-    taps.push(now);
-    while(taps.length&&now-taps[0]>5000)taps.shift();
-    fox.classList.remove('fox-secret-tap');
-    void fox.offsetWidth;
-    fox.classList.add('fox-secret-tap');
-    if(taps.length>=7){taps.length=0;reveal();}
+  function collect(id,button){
+    if(found.includes(id))return;
+    found.push(id);save();button.classList.add('is-found');button.disabled=true;
+    const remaining=TOTAL-found.length;
+    showToast(remaining?'Искорка поймана! Осталось найти: '+remaining+'.':'Последняя искра! Секрет FIREON открыт.');
+    updateHud();if(found.length===TOTAL)setTimeout(openFinale,850);
   }
-  fox.addEventListener('click',tap);
-  fox.addEventListener('keydown',e=>{
-    if(e.key==='Enter'||e.key===' '){e.preventDefault();tap();}
-  });
+  function placeSparks(){
+    placements[page].forEach((item,index)=>{
+      const target=document.querySelector(item[0]);if(!target)return;
+      if(getComputedStyle(target).position==='static')target.style.position='relative';
+      const id=page+'-'+(index+1),spark=document.createElement('button');
+      spark.type='button';spark.className='birthday-hidden-spark';spark.dataset.sparkId=id;spark.textContent='✦';spark.setAttribute('aria-label',found.includes(id)?'Искорка уже найдена':'Найти искорку');spark.style.cssText=item[1];
+      if(found.includes(id)){spark.classList.add('is-found');spark.disabled=true;}else spark.addEventListener('click',()=>collect(id,spark));
+      target.appendChild(spark);
+    });
+  }
+  placeSparks();updateHud();if(found.length===TOTAL)setTimeout(openFinale,500);
 })();
