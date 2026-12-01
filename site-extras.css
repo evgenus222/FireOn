@@ -391,3 +391,18 @@ body.birthday-open{overflow:hidden}
 .fireon-snowflake{position:absolute;top:-12px;width:var(--snow-size);height:var(--snow-size);border-radius:50%;background:#e8f4ff;opacity:var(--snow-opacity);box-shadow:0 0 5px rgba(205,230,255,.35);animation:fireon-snowfall var(--snow-duration) linear var(--snow-delay) infinite}
 @keyframes fireon-snowfall{0%{transform:translate3d(0,-5vh,0)}50%{transform:translate3d(var(--snow-drift),52vh,0)}100%{transform:translate3d(calc(var(--snow-drift) * -0.35),110vh,0)}}
 @media(prefers-reduced-motion:reduce){.fireon-snowfall{display:none}}
+
+
+/* Birthday quest: compact card and fast full-screen moving targets */
+.birthday-card{width:min(100%,420px);padding:30px 30px 26px;border-radius:20px}
+.birthday-card h2{font-size:clamp(29px,6vw,40px)}
+.birthday-rule{margin:15px auto}
+.birthday-sign{margin-top:17px}
+.birthday-date{margin-top:17px}
+.birthday-prize{padding:11px 13px;border:1px solid rgba(115,190,255,.22);border-radius:12px;background:rgba(70,145,220,.08)}
+.birthday-arena{position:fixed;inset:0;z-index:11002;width:auto;height:auto;margin:0;border:0;border-radius:0;background:transparent;overflow:hidden;pointer-events:none}
+.birthday-arena .birthday-target{position:fixed;z-index:11003;width:38px;height:38px;pointer-events:auto;transition:left .16s ease-out,top .16s ease-out;animation:birthday-target-pulse .45s ease-in-out infinite alternate}
+.birthday-intro{position:relative;z-index:1}
+.birthday-intro .birthday-instruction,.birthday-intro .birthday-progress,.birthday-intro .birthday-progress-label{position:relative;z-index:11004;pointer-events:none}
+@media(max-width:520px){.birthday-card{width:min(100%,390px);padding:34px 20px 24px}.birthday-card h2{font-size:32px}.birthday-arena .birthday-target{width:42px;height:42px}}
+@media(prefers-reduced-motion:reduce){.birthday-arena .birthday-target{transition:none}}
