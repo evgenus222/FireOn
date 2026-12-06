@@ -161,18 +161,24 @@ async function saveFile(path, content, message, isBase64) {
 }
 
 module.exports = async (req, res) => {
-  const allowedOrigin = process.env.ALLOWED_ORIGIN || "https://evgenus222.github.io";
+  const configuredOrigin = process.env.ALLOWED_ORIGIN || "https://evgenus222.github.io";
+  let configuredOriginOnly = "";
+  try { configuredOriginOnly = new URL(configuredOrigin).origin; } catch {}
+  // GitHub Pages canonical origin is always allowed; normalize an optional
+  // Vercel ALLOWED_ORIGIN value that may have been entered with a page path.
+  const allowedOrigins = new Set(["https://evgenus222.github.io", configuredOriginOnly].filter(Boolean));
   const origin = req.headers.origin || "";
+  const originAllowed = allowedOrigins.has(origin);
   res.setHeader("Vary", "Origin");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   res.setHeader("Cache-Control", "no-store");
-  if (origin === allowedOrigin) res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+  if (originAllowed) res.setHeader("Access-Control-Allow-Origin", origin);
   if (req.method === "OPTIONS") {
-    if (origin !== allowedOrigin) return res.status(403).end();
+    if (!originAllowed) return res.status(403).end();
     return res.status(204).end();
   }
-  if (origin !== allowedOrigin) return send(res, 403, { error: "Недопустимый источник запроса." });
+  if (!originAllowed) return send(res, 403, { error: "Недопустимый источник запроса." });
 
   const pathname = new URL(req.url, "https://fireon.invalid").pathname;
   const route = pathname.replace(/^\/api\/?/, "");
