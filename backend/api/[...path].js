@@ -54,6 +54,79 @@ function getBody(req) {
   return {};
 }
 
+
+const VOTE_FIELDS = new Set(["soul","newcomer","builder","lore-activity","moderator","lore-master","ally","helper","moment","meme","cute","duo","joke","screenshot","wild","social","best"]);
+function emailDigest(email, secret) { return crypto.createHmac("sha256", secret).update(email.trim().toLowerCase()).digest("hex"); }
+async function redis(command) {
+  const url = process.env.UPSTASH_REDIS_REST_URL, token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) throw new Error("Голосование ещё не настроено: не подключено хранилище.");
+  const response = await fetch(url, { method:"POST", headers:{ Authorization:"Bearer "+token, "Content-Type":"application/json" }, body:JSON.stringify(command) });
+  const data = await response.json().catch(()=>({}));
+  if (!response.ok || data.error) throw new Error("Ошибка хранилища голосования.");
+  return data.result;
+}
+async function rateLimit(key, limit, seconds) {
+  const n = await redis(["INCR",key]);
+  if (Number(n) === 1) await redis(["EXPIRE",key,seconds]);
+  return Number(n) <= limit;
+}
+async function sendVoteCode(email, code) {
+  const apiKey=process.env.RESEND_API_KEY, from=process.env.VOTE_FROM_EMAIL;
+  if(!apiKey || !from) throw new Error("Отправка писем ещё не настроена администратором.");
+  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+apiKey,"Content-Type":"application/json"},body:JSON.stringify({from,to:[email],subject:"Код подтверждения — Итоги года FIREON",html:"<div style='font-family:Arial,sans-serif;background:#101014;color:#f5f1eb;padding:32px;border-radius:16px'><h1 style='color:#e9b86a'>FIREON · Итоги года</h1><p>Твой код для подтверждения голосования:</p><div style='font-size:32px;letter-spacing:9px;font-weight:bold;padding:18px 0'>"+code+"</div><p>Код действует 10 минут. Если ты не запрашивал его, просто проигнорируй письмо.</p></div>"})});
+  if(!response.ok) throw new Error("Не удалось отправить письмо. Проверь настройки почты.");
+}
+async function handleVote(req,res,route,body) {
+  const secret=process.env.SESSION_SECRET;
+  if(!secret) return send(res,503,{error:"Сервис голосования не настроен."});
+  const email=String(body.email||"").trim().toLowerCase();
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254) return send(res,400,{error:"Укажи корректную электронную почту."});
+  const digest=emailDigest(email,secret), ip=String(req.headers["x-forwarded-for"]||"unknown").split(",")[0].trim();
+  if(route==="vote/request-code" && req.method==="POST") {
+    if(!await rateLimit("fireon:vote:ip:"+crypto.createHash("sha256").update(ip).digest("hex"),5,3600)) return send(res,429,{error:"Слишком много попыток. Попробуй позже."});
+    if(await redis(["EXISTS","fireon:vote:used:"+digest])) return send(res,409,{error:"С этой почты голос уже отправлен."});
+    if(!await rateLimit("fireon:vote:mail:"+digest,3,3600)) return send(res,429,{error:"Лимит отправки кода исчерпан. Попробуй позже."});
+    const code=String(crypto.randomInt(0,1000000)).padStart(6,"0");
+    await redis(["SET","fireon:vote:code:"+digest,crypto.createHmac("sha256",secret).update(code).digest("hex"),"EX",600]);
+    try { await sendVoteCode(email,code); } catch(e) { await redis(["DEL","fireon:vote:code:"+digest]); return send(res,503,{error:e.message}); }
+    return send(res,200,{ok:true});
+  }
+  if(route==="vote/verify-code" && req.method==="POST") {
+    const code=String(body.code||"");
+    if(!/^\d{6}$/.test(code)) return send(res,400,{error:"Введи шестизначный код."});
+    if(await redis(["EXISTS","fireon:vote:used:"+digest])) return send(res,409,{error:"С этой почты голос уже отправлен."});
+    const stored=await redis(["GET","fireon:vote:code:"+digest]);
+    if(!stored || !safeEqual(stored,crypto.createHmac("sha256",secret).update(code).digest("hex"))) return send(res,400,{error:"Код неверный или срок его действия истёк."});
+    await redis(["DEL","fireon:vote:code:"+digest]);
+    const now=Math.floor(Date.now()/1000), jti=crypto.randomBytes(18).toString("hex");
+    const token=sign({purpose:"vote",email:digest,jti,exp:now+900},secret);
+    return send(res,200,{ok:true,token});
+  }
+  if(route==="vote/submit" && req.method==="POST") {
+    const auth=String(req.headers.authorization||"");
+    const payload=verify(auth.startsWith("Bearer ")?auth.slice(7):"",secret);
+    if(!payload || payload.purpose!=="vote" || payload.email!==digest) return send(res,401,{error:"Подтверди почту перед отправкой голоса."});
+    if(await redis(["EXISTS","fireon:vote:used:"+digest])) return send(res,409,{error:"С этой почты голос уже отправлен."});
+    const nick=String(body.nick||"").trim();
+    if(!nick || nick.length>32 || /[\r\n<>]/.test(nick)) return send(res,400,{error:"Укажи игровой ник длиной до 32 символов."});
+    const votes=body.votes&&typeof body.votes==="object"&&!Array.isArray(body.votes)?body.votes:{};
+    const clean={};
+    for(const [key,value] of Object.entries(votes)) {
+      if(!VOTE_FIELDS.has(key) || typeof value!=="string") return send(res,400,{error:"В голосовании есть некорректный ответ."});
+      const answer=value.trim();
+      if(answer.length>500 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(answer)) return send(res,400,{error:"Один из ответов слишком длинный или содержит недопустимые символы."});
+      if(answer) clean[key]=answer;
+    }
+    if(!Object.keys(clean).length) return send(res,400,{error:"Выбери хотя бы одну номинацию."});
+    const record=JSON.stringify({nick,votes:clean,submittedAt:new Date().toISOString()});
+    const result=await redis(["SET","fireon:vote:used:"+digest,record,"NX"]);
+    if(result!=="OK") return send(res,409,{error:"С этой почты голос уже отправлен."});
+    await redis(["SET","fireon:vote:token:"+payload.jti,"used","EX",900]);
+    return send(res,200,{ok:true});
+  }
+  return send(res,404,{error:"Маршрут голосования не найден."});
+}
+
 function githubHeaders(token) {
   return {
     "Accept": "application/vnd.github+json",
@@ -117,7 +190,7 @@ module.exports = async (req, res) => {
   const route = pathname.replace(/^\/api\/?/, "");
   const body = getBody(req);
 
-  if (route === "login" && req.method === "POST") {
+  if (route.startsWith("vote/")) {\n    try { return await handleVote(req,res,route,body); }\n    catch (error) { return send(res,503,{error:error.message || "Сервис голосования временно недоступен."}); }\n  }\n\n  if (route === "login" && req.method === "POST") {
     const password = process.env.ADMIN_PASSWORD;
     const secret = process.env.SESSION_SECRET;
     if (!password || !secret) return send(res, 503, { error: "Авторизация ещё не настроена на сервере." });
