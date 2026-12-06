@@ -1,7 +1,7 @@
 (()=> {
   const form=document.getElementById("fireon-vote-form");
   const $=id=>document.getElementById(id);
-  const api=String(window.FIREON_VOTE_API||window.FIREON_ADMIN_API||"").replace(/\/+$/, "");
+  const endpoint="https://script.google.com/macros/s/AKfycbxeSTvjw3yAYiK3t4ScjsCg30UnmPcBXtR6qTFEMkvBF_KBBqRPrXA_fvuDIo4PC7Ju/exec";
   const status=$("vote-message");
   const show=(text,type="error")=>{
     if(!status)return;
@@ -32,7 +32,6 @@
 
   form.addEventListener("submit",async event=>{
     event.preventDefault();
-    if(!api){show("Не удалось подключиться к серверу голосования. Попробуй обновить страницу чуть позже.");return;}
     if(!form.reportValidity()){show("Пожалуйста, заполни все поля, включая все 17 номинаций.");return;}
     const nick=$("voter-nick").value.trim();
     const email=$("voter-email").value.trim();
@@ -53,8 +52,8 @@
     button.disabled=true;
     show("Отправляем голос… Не закрывай страницу, пожалуйста.","pending");
     try{
-      const response=await fetch(api+"/api/vote/submit",{
-        method:"POST",headers:{"Content-Type":"application/json"},
+      const response=await fetch(endpoint,{
+        method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},
         body:JSON.stringify({nick,email,votes})
       });
       const raw=await response.text();
