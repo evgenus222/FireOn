@@ -92,6 +92,7 @@ async function handleVote(req,res,route,body) {
     return send(res,200,{ok:true});
   }
   if(route==="vote/verify-code" && req.method==="POST") {
+    if(!await rateLimit("fireon:vote:verify:"+digest,10,600)) return send(res,429,{error:"Слишком много попыток ввода кода. Запроси новый код позже."});
     const code=String(body.code||"");
     if(!/^\d{6}$/.test(code)) return send(res,400,{error:"Введи шестизначный код."});
     if(await redis(["EXISTS","fireon:vote:used:"+digest])) return send(res,409,{error:"С этой почты голос уже отправлен."});
