@@ -91,7 +91,7 @@
   initSnowfall();
 })();
 (function(){
-  const TOTAL=8, STORAGE_KEY='fireon_birthday_sparks_v3';
+  const TOTAL=8, STORAGE_KEY='fireon_birthday_sparks_v3', DISMISS_KEY='fireon_birthday_quest_dismissed_v1';
   const page=document.body.classList.contains('page-home')?'home':document.body.classList.contains('page-wiki')?'wiki':document.body.classList.contains('page-join')?'join':'';
   const placements={
     home:[['.hero-section','top:30%;right:12%'],['.origins-preview-grid','top:18%;left:5%'],['.world-gallery-new','bottom:14%;right:8%']],
@@ -110,6 +110,8 @@
   ];
   let found=[];
   try{found=JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]');if(!Array.isArray(found))found=[];}catch(e){found=[];}
+  function isDismissed(){try{return localStorage.getItem(DISMISS_KEY)==='1';}catch(e){return false;}}
+  function dismissQuest(){try{localStorage.setItem(DISMISS_KEY,'1');}catch(e){}if(modal){stopTrialMotion();modal.classList.remove('is-open');}document.body.classList.remove('birthday-open');if(hud)hud.remove();}
   const validIds=new Set(['home-1','home-2','home-3','wiki-1','wiki-2','wiki-3','join-1','join-2']);
   found=found.filter(id=>validIds.has(id));
   let modal=null,hud=null,toastTimer=null;
@@ -122,7 +124,7 @@
   function buildModal(){
     if(modal)return modal;
     modal=document.createElement('div');modal.className='birthday-egg';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-label','Финальное испытание FIREON');
-    modal.innerHTML='<section class="birthday-card"><button class="birthday-close" type="button" aria-label="Закрыть">×</button><div class="birthday-intro"><div class="birthday-spark" aria-hidden="true">✦</div><div class="birthday-kicker">FIREON / SECRET UNLOCKED</div><h2>Все искры <span>найдены.</span></h2><p>Ты собрал все восемь искр. Но последняя тайна откроется только тому, кто сможет вернуть свет пяти маленьким огонькам.</p><div class="birthday-rule"></div><p class="birthday-instruction">Лови появляющиеся искры в этой области. Их всего пять!</p><div class="birthday-arena" aria-label="Поле финального испытания"></div><div class="birthday-progress"><span></span></div><div class="birthday-progress-label" aria-live="polite">Огоньки: 0 / 5</div></div><div class="birthday-finale" hidden><div class="birthday-spark birthday-big-spark" aria-hidden="true">✦</div><div class="birthday-kicker">FIREON / BIRTHDAY QUEST COMPLETE</div><h2>Ты нашёл <span>все искры!</span></h2><div class="birthday-rule"></div><p>Когда-то всё началось с одной идеи. Теперь это целый мир, в котором появляются истории, приключения и новые искорки.</p><p class="birthday-main">Ты прошёл тайный квест FIREON и зажёг праздничный огонь!</p><div class="birthday-sign">С днём рождения, <strong>_EvgeNus_</strong>!</div><div class="birthday-date">7 ДЕКАБРЯ · СОЗДАТЕЛЬ FIREON</div><p class="birthday-prize">🎁 Сделай скриншот этого поздравления и отправь его _EvgeNus_. В награду получишь праздничный голубой ник на сервере!</p><button class="birthday-action birthday-again" type="button">Посмотреть ещё раз</button></div></section>';
+    modal.innerHTML='<section class="birthday-card"><button class="birthday-close" type="button" aria-label="Закрыть">×</button><div class="birthday-intro"><div class="birthday-spark" aria-hidden="true">✦</div><div class="birthday-kicker">FIREON / SECRET UNLOCKED</div><h2>Все искры <span>найдены.</span></h2><p>Ты собрал все восемь искр. Но последняя тайна откроется только тому, кто сможет вернуть свет пяти маленьким огонькам.</p><div class="birthday-rule"></div><p class="birthday-instruction">Лови появляющиеся искры в этой области. Их всего пять!</p><div class="birthday-arena" aria-label="Поле финального испытания"></div><div class="birthday-progress"><span></span></div><div class="birthday-progress-label" aria-live="polite">Огоньки: 0 / 5</div></div><div class="birthday-finale" hidden><div class="birthday-spark birthday-big-spark" aria-hidden="true">✦</div><div class="birthday-kicker">FIREON / BIRTHDAY QUEST COMPLETE</div><h2>Ты нашёл <span>все искры!</span></h2><div class="birthday-rule"></div><p>Когда-то всё началось с одной идеи. Теперь это целый мир, в котором появляются истории, приключения и новые искорки.</p><p class="birthday-main">Ты прошёл тайный квест FIREON и зажёг праздничный огонь!</p><div class="birthday-sign">С днём рождения, <strong>_EvgeNus_</strong>!</div><div class="birthday-date">7 ДЕКАБРЯ · СОЗДАТЕЛЬ FIREON</div><p class="birthday-prize">🎁 Сделай скриншот этого поздравления и отправь его _EvgeNus_. В награду получишь праздничный голубой ник на сервере!</p><div class="birthday-actions"><button class="birthday-action birthday-again" type="button">Посмотреть ещё раз</button><button class="birthday-action birthday-dismiss" type="button">Больше не показывать</button></div></div></section>';
     document.body.appendChild(modal);
     const arenaLayer=modal.querySelector('.birthday-arena');
     modal.appendChild(arenaLayer);
@@ -130,6 +132,7 @@
     modal.querySelector('.birthday-close').addEventListener('click',close);
     // Клик мимо огонька не закрывает испытание: закрытие только крестиком или Escape.
     modal.querySelector('.birthday-again').addEventListener('click',()=>{modal.querySelector('.birthday-finale').hidden=true;modal.querySelector('.birthday-intro').hidden=false;resetTrial();});
+    modal.querySelector('.birthday-dismiss').addEventListener('click',dismissQuest);
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('is-open'))close();});
     resetTrial();return modal;
   }
@@ -173,13 +176,14 @@
       arena.appendChild(spark);
     }
   }
-  function openFinale(){buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>{modal.classList.add('is-open');});}
+  function openFinale(){if(isDismissed())return;buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>{modal.classList.add('is-open');});}
   function makeHud(){
+    if(isDismissed())return null;
     if(hud)return hud;hud=document.createElement('button');hud.type='button';hud.className='birthday-hunt-hud';hud.setAttribute('aria-live','polite');
     hud.addEventListener('click',()=>{if(found.length===TOTAL)openFinale();else showToast('Ищи едва заметные искры на трёх страницах: главной, вики и «Как начать».');});
     document.body.appendChild(hud);return hud;
   }
-  function updateHud(){if(!found.length)return;makeHud();hud.textContent=found.length===TOTAL?'✦ Все искры найдены':'✦ Искры: '+found.length+' / '+TOTAL;hud.classList.toggle('is-complete',found.length===TOTAL);}
+  function updateHud(){if(isDismissed()){if(hud)hud.remove();hud=null;return;}if(!found.length)return;makeHud();if(!hud)return;hud.textContent=found.length===TOTAL?'✦ Все искры найдены':'✦ Искры: '+found.length+' / '+TOTAL;hud.classList.toggle('is-complete',found.length===TOTAL);}
   function collect(id,button){
     if(found.includes(id))return;found.push(id);save();button.classList.add('is-found');button.disabled=true;
     const remaining=TOTAL-found.length;
@@ -196,5 +200,5 @@
       target.appendChild(spark);
     });
   }
-  placeSparks();updateHud();if(found.length===TOTAL)setTimeout(openFinale,500);
+  placeSparks();updateHud();if(found.length===TOTAL&&!isDismissed())setTimeout(openFinale,500);
 })();
