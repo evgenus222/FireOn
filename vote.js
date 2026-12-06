@@ -1,7 +1,7 @@
 (()=> {
   const form=document.getElementById("fireon-vote-form");
   const $=id=>document.getElementById(id);
-  const api=String(window.FIREON_VOTE_API||window.FIREON_ADMIN_API||"").replace(/\\/+$/,"");
+  const api=String(window.FIREON_VOTE_API||window.FIREON_ADMIN_API||"").replace(/\/+$/, "");
   const status=$("vote-message");
   const show=(text,type="error")=>{
     if(!status)return;
