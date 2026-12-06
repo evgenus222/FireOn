@@ -103,7 +103,12 @@ async function handleVote(req,res,body) {
     if(VOTE_OPTIONS[key]&&!VOTE_OPTIONS[key].has(answer)) return send(res,400,{error:"Для этой номинации нужно выбрать один из предложенных вариантов."});
     if(answer) clean[key]=answer;
   }
-  if(!Object.keys(clean).length) return send(res,400,{error:"Выбери хотя бы одну номинацию."});
+  const missing=[...VOTE_FIELDS].filter(key=>!clean[key]);
+  if(missing.length) return send(res,400,{error:"Заполни все 17 номинаций, прежде чем отправлять голос."});
+  if(clean.screenshot) {
+    try { const url=new URL(clean.screenshot); if(url.protocol!=="http:"&&url.protocol!=="https:") throw new Error("invalid"); }
+    catch { return send(res,400,{error:"Укажи корректную ссылку на фото или скриншот (https://…)."}); }
+  }
   try {
     const result=await appendVote({id:crypto.randomUUID(),nick,email:email.toLowerCase(),votes:clean,submittedAt:new Date().toISOString()});
     return send(res,200,{ok:true,total:result.total});
