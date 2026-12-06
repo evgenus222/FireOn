@@ -33,6 +33,7 @@
       <button class="nav-item" data-view="page" data-page="updates.html"><span>↻</span> Обновления</button>
       <button class="nav-item" data-view="page" data-page="join.html"><span>↗</span> Как начать</button>
       <button class="nav-item" data-view="posts"><span>✦</span> Публикации</button>
+      <button class="nav-item" data-view="votes"><span>🏆</span> Голосование</button>
       <div class="side-divider"></div>
       <button id="origins-button" class="nav-item"><span>◈</span> Происхождения</button>
       <div class="sidebar-bottom">
@@ -78,6 +79,13 @@
         </div>
       </div>
 
+      <section id="votes-editor" class="votes-editor" hidden>
+        <div class="votes-toolbar"><div><p class="eyebrow">FIREON COMMUNITY AWARDS</p><h2>Итоги года — голоса</h2><p class="muted">Ответы игроков, собранные через форму на сайте.</p></div><button id="refresh-votes" class="primary-button small">↻ Обновить</button></div>
+        <div id="votes-summary" class="votes-summary"></div>
+        <div class="votes-results-grid"><section class="votes-panel"><div class="panel-heading"><div><p class="eyebrow">ПО НОМИНАЦИЯМ</p><h2>Лидеры и ответы</h2></div></div><div id="votes-by-category" class="votes-by-category"></div></section>
+        <section class="votes-panel"><div class="panel-heading"><div><p class="eyebrow">ВСЕ ГОЛОСА</p><h2>История отправок</h2></div></div><div id="votes-all" class="votes-all"></div></section></div>
+        <p id="votes-message" class="notice" role="status" aria-live="polite"></p>
+      </section>
       <section id="posts-editor" class="posts-editor" hidden>
         <div class="posts-layout">
           <div class="posts-list-panel">
