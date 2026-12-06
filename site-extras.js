@@ -111,7 +111,7 @@
   let found=[];
   try{found=JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]');if(!Array.isArray(found))found=[];}catch(e){found=[];}
   function isDismissed(){try{return localStorage.getItem(DISMISS_KEY)==='1';}catch(e){return false;}}
-  function dismissQuest(){try{localStorage.setItem(DISMISS_KEY,'1');}catch(e){}if(modal){stopTrialMotion();modal.classList.remove('is-open');}document.body.classList.remove('birthday-open');if(hud)hud.remove();}
+  function dismissQuest(){try{localStorage.setItem(DISMISS_KEY,'1');}catch(e){}if(modal){stopTrialMotion();modal.classList.remove('is-open');}document.body.classList.remove('birthday-open');}
   const validIds=new Set(['home-1','home-2','home-3','wiki-1','wiki-2','wiki-3','join-1','join-2']);
   found=found.filter(id=>validIds.has(id));
   let modal=null,hud=null,toastTimer=null;
@@ -128,7 +128,7 @@
     document.body.appendChild(modal);
     const arenaLayer=modal.querySelector('.birthday-arena');
     modal.appendChild(arenaLayer);
-    const close=()=>{dismissQuest();};
+    const close=()=>{stopTrialMotion();modal.classList.remove('is-open');document.body.classList.remove('birthday-open');};
     modal.querySelector('.birthday-close').addEventListener('click',close);
     // Клик мимо огонька не закрывает испытание: закрытие только крестиком или Escape.
     modal.querySelector('.birthday-again').addEventListener('click',()=>{modal.querySelector('.birthday-finale').hidden=true;modal.querySelector('.birthday-intro').hidden=false;resetTrial();});
@@ -176,14 +176,13 @@
       arena.appendChild(spark);
     }
   }
-  function openFinale(){if(isDismissed())return;buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>{modal.classList.add('is-open');});}
+  function openFinale(manual){if(isDismissed()&&!manual)return;buildModal();modal.querySelector('.birthday-intro').hidden=false;modal.querySelector('.birthday-finale').hidden=true;resetTrial();document.body.classList.add('birthday-open');requestAnimationFrame(()=>{modal.classList.add('is-open');});}
   function makeHud(){
-    if(isDismissed())return null;
     if(hud)return hud;hud=document.createElement('button');hud.type='button';hud.className='birthday-hunt-hud';hud.setAttribute('aria-live','polite');
-    hud.addEventListener('click',()=>{if(found.length===TOTAL)openFinale();else showToast('Ищи едва заметные искры на трёх страницах: главной, вики и «Как начать».');});
+    hud.addEventListener('click',()=>{if(found.length===TOTAL)openFinale(true);else showToast('Ищи едва заметные искры на трёх страницах: главной, вики и «Как начать».');});
     document.body.appendChild(hud);return hud;
   }
-  function updateHud(){if(isDismissed()){if(hud)hud.remove();hud=null;return;}if(!found.length)return;makeHud();if(!hud)return;hud.textContent=found.length===TOTAL?'✦ Все искры найдены':'✦ Искры: '+found.length+' / '+TOTAL;hud.classList.toggle('is-complete',found.length===TOTAL);}
+  function updateHud(){if(!found.length)return;makeHud();if(!hud)return;hud.textContent=found.length===TOTAL?'✦ Все искры найдены':'✦ Искры: '+found.length+' / '+TOTAL;hud.classList.toggle('is-complete',found.length===TOTAL);}
   function collect(id,button){
     if(found.includes(id))return;found.push(id);save();button.classList.add('is-found');button.disabled=true;
     const remaining=TOTAL-found.length;
