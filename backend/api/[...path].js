@@ -190,7 +190,7 @@ module.exports = async (req, res) => {
   const route = pathname.replace(/^\/api\/?/, "");
   const body = getBody(req);
 
-  if (route.startsWith("vote/")) {\n    try { return await handleVote(req,res,route,body); }\n    catch (error) { return send(res,503,{error:error.message || "Сервис голосования временно недоступен."}); }\n  }\n\n  if (route === "login" && req.method === "POST") {
+  if (["vote/request-code","vote/verify-code","vote/submit"].includes(route)) {\n    try { return await handleVote(req,res,route,body); }\n    catch (error) { return send(res,503,{error:error.message || "Сервис голосования временно недоступен."}); }\n  }\n\n  if (route === "login" && req.method === "POST") {
     const password = process.env.ADMIN_PASSWORD;
     const secret = process.env.SESSION_SECRET;
     if (!password || !secret) return send(res, 503, { error: "Авторизация ещё не настроена на сервере." });
