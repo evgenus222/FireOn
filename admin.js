@@ -76,7 +76,7 @@
     dirty = false; status("Загрузка страницы…", false); currentPage = path; selectedElement = null;
     $("view-title").textContent = ({ "index.html": "Главная страница", "wiki.html": "Вики", "updates.html": "Обновления", "join.html": "Как начать" })[path] || path;
     $("current-file").textContent = path;
-    $("page-editor").hidden = false; $("posts-editor").hidden = true;
+    $("page-editor").hidden = false; $("posts-editor").hidden = true; $("votes-editor").hidden = true;
     $("preview-button").hidden = false; $("publish-button").hidden = false;
     $("preview-button").textContent = editorEnabled ? "Предпросмотр" : "Вернуться к редактированию";
     $("origins-button").disabled = path !== "wiki.html";
@@ -408,11 +408,88 @@
   document.querySelector('[data-view="posts"]').addEventListener("click", async () => {
     if (dirty && !confirm("Есть неопубликованные изменения на странице. Перейти к публикациям без сохранения?")) return;
     dirty = false; status("Загрузка публикаций…", false);
-    $("page-editor").hidden = true; $("posts-editor").hidden = false;
+    $("page-editor").hidden = true; $("posts-editor").hidden = false; $("votes-editor").hidden = true;
     $("preview-button").hidden = true; $("publish-button").hidden = true; $("origins-button").disabled = true;
     $("view-title").textContent = "Публикации сервера"; setActiveNav("posts");
     try { await loadPosts(); status("Публикации загружены", false); }
     catch (error) { $("post-message").textContent = error.message; }
   });
+
+  const VOTE_LABELS = {
+    soul:"Душа сервера", newcomer:"Лучший новичок года", builder:"Лучший строитель / архитектор",
+    "lore-activity":"Активчик (не пассив)", moderator:"Лучший модератор", "lore-master":"Главный лоровед",
+    ally:"Надёжный союзник", helper:"Лучший помощник новичков", moment:"Лучший момент года",
+    meme:"Человек-мем", cute:"Самый милый игрок", duo:"Лучший дуэт / команда",
+    joke:"Лучшая шутка в чате", screenshot:"Лучшее фото / скриншот года",
+    wild:"Безбашенный", social:"Самый общительный", best:"Лучший игрок"
+  };
+  function addVoteText(parent, tag, className, value) {
+    const el=document.createElement(tag); if(className) el.className=className;
+    el.textContent=String(value??""); parent.appendChild(el); return el;
+  }
+  async function loadVotes() {
+    const message=$("votes-message"); message.textContent="Загружаем голоса из GitHub…";
+    $("votes-summary").innerHTML=""; $("votes-by-category").innerHTML=""; $("votes-all").innerHTML="";
+    try {
+      const data=await api("/api/votes"), votes=Array.isArray(data.votes)?data.votes:[];
+      const summary=$("votes-summary");
+      const tile=document.createElement("div");tile.className="vote-stat-card";
+      addVoteText(tile,"strong","",votes.length);
+      addVoteText(tile,"span","","Всего голосов");
+      summary.appendChild(tile);
+      const filled=votes.reduce((sum,v)=>sum+Object.keys(v.votes||{}).length,0);
+      const tile2=document.createElement("div");tile2.className="vote-stat-card";
+      addVoteText(tile2,"strong","",filled);addVoteText(tile2,"span","","Ответов в номинациях");summary.appendChild(tile2);
+      const emails=new Set(votes.map(v=>String(v.email||"").toLowerCase()).filter(Boolean));
+      const tile3=document.createElement("div");tile3.className="vote-stat-card";
+      addVoteText(tile3,"strong","",emails.size);addVoteText(tile3,"span","","Уникальных почт");summary.appendChild(tile3);
+      const counts={};
+      votes.forEach(v=>Object.entries(v.votes||{}).forEach(([key,value])=>{
+        if(!counts[key]) counts[key]={};
+        const name=String(value);counts[key][name]=(counts[key][name]||0)+1;
+      }));
+      const categories=$("votes-by-category");
+      Object.entries(VOTE_LABELS).forEach(([key,label],index)=>{
+        const card=document.createElement("article");card.className="vote-category-card";
+        const head=document.createElement("div");head.className="vote-category-head";
+        addVoteText(head,"span","vote-category-number",String(index+1).padStart(2,"0"));
+        addVoteText(head,"h3","",label);card.appendChild(head);
+        const entries=Object.entries(counts[key]||{}).sort((a,b)=>b[1]-a[1]);
+        if(!entries.length) addVoteText(card,"p","muted","Пока нет ответов.");
+        entries.forEach(([name,count])=>{
+          const row=document.createElement("div");row.className="vote-result-row";
+          addVoteText(row,"span","",name);addVoteText(row,"strong","",count+" "+(count===1?"голос":count<5?"голоса":"голосов"));card.appendChild(row);
+        });
+        categories.appendChild(card);
+      });
+      const all=$("votes-all");
+      [...votes].reverse().forEach((vote,index)=>{
+        const card=document.createElement("article");card.className="vote-submission";
+        const top=document.createElement("div");top.className="vote-submission-top";
+        addVoteText(top,"strong","",vote.nick||"Без ника");
+        addVoteText(top,"small","",vote.submittedAt?new Date(vote.submittedAt).toLocaleString("ru-RU"):"Дата неизвестна");
+        card.appendChild(top);
+        if(vote.email)addVoteText(card,"p","vote-email",vote.email);
+        Object.entries(vote.votes||{}).forEach(([key,value])=>{
+          const line=document.createElement("p");line.className="vote-answer";
+          addVoteText(line,"b","",VOTE_LABELS[key]||key+": ");
+          addVoteText(line,"span","",value);card.appendChild(line);
+        });
+        all.appendChild(card);
+      });
+      if(!votes.length)addVoteText(all,"p","muted","Пока никто не проголосовал.");
+      message.textContent="Обновлено. Данные загружены из data/votes.json в репозитории.";
+      status("Результаты голосования загружены",false);
+    } catch(error) { message.textContent=error.message; }
+  }
+  document.querySelector('[data-view="votes"]').addEventListener("click",async()=>{
+    if(dirty&&!confirm("Есть неопубликованные изменения на странице. Перейти к голосованию без сохранения?"))return;
+    dirty=false;status("Загрузка результатов…",false);
+    $("page-editor").hidden=true;$("posts-editor").hidden=true;$("votes-editor").hidden=false;
+    $("preview-button").hidden=true;$("publish-button").hidden=true;$("origins-button").disabled=true;
+    $("view-title").textContent="Голосование FIREON";setActiveNav("votes");
+    await loadVotes();
+  });
+  $("refresh-votes").addEventListener("click",loadVotes);
   boot();
 })();
