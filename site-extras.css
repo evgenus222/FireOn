@@ -406,3 +406,11 @@ body.birthday-open{overflow:hidden}
 .birthday-intro .birthday-instruction,.birthday-intro .birthday-progress,.birthday-intro .birthday-progress-label{position:relative;z-index:11004;pointer-events:none}
 @media(max-width:520px){.birthday-card{width:min(100%,390px);padding:34px 20px 24px}.birthday-card h2{font-size:32px}.birthday-arena .birthday-target{width:42px;height:42px}}
 @media(prefers-reduced-motion:reduce){.birthday-arena .birthday-target{transition:none}}
+
+
+/* Birthday quest: final actions */
+.birthday-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:22px}
+.birthday-finale .birthday-actions .birthday-action{margin-top:0}
+.birthday-dismiss{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.16);color:#e8e8ec;box-shadow:none}
+.birthday-dismiss:hover{border-color:rgba(255,151,82,.45);background:rgba(255,151,82,.08)}
+@media(max-width:420px){.birthday-actions{flex-direction:column}.birthday-actions .birthday-action{width:100%}}
