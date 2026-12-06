@@ -200,5 +200,5 @@
       target.appendChild(spark);
     });
   }
-  placeSparks();updateHud();if(found.length===TOTAL&&!isDismissed())setTimeout(openFinale,500);
+  placeSparks();updateHud();
 })();
