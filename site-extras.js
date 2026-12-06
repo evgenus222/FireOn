@@ -128,7 +128,7 @@
     document.body.appendChild(modal);
     const arenaLayer=modal.querySelector('.birthday-arena');
     modal.appendChild(arenaLayer);
-    const close=()=>{stopTrialMotion();modal.classList.remove('is-open');document.body.classList.remove('birthday-open');};
+    const close=()=>{dismissQuest();};
     modal.querySelector('.birthday-close').addEventListener('click',close);
     // Клик мимо огонька не закрывает испытание: закрытие только крестиком или Escape.
     modal.querySelector('.birthday-again').addEventListener('click',()=>{modal.querySelector('.birthday-finale').hidden=true;modal.querySelector('.birthday-intro').hidden=false;resetTrial();});
