@@ -56,6 +56,7 @@ function getBody(req) {
 
 
 const VOTE_FIELDS = new Set(["soul","newcomer","builder","lore-activity","moderator","lore-master","ally","helper","moment","meme","cute","duo","joke","screenshot","wild","social","best"]);
+const VOTE_OPTIONS = {moderator:new Set(["Гост","Лотос","Хелферад"]),moment:new Set(["Получение рас","Телепорт на остров","Метеорит","Открытие ада","Открытие энда","Разговор с учёными","Заповеди"])};
 const VOTE_FILE = "data/votes.json";
 async function readVotesFile() {
   const repo=process.env.GITHUB_REPO,token=process.env.GITHUB_TOKEN;
@@ -99,6 +100,7 @@ async function handleVote(req,res,body) {
     if(!VOTE_FIELDS.has(key)||typeof value!=="string") return send(res,400,{error:"В голосовании есть некорректный ответ."});
     const answer=value.trim();
     if(answer.length>500||/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(answer)) return send(res,400,{error:"Один из ответов слишком длинный или содержит недопустимые символы."});
+    if(VOTE_OPTIONS[key]&&!VOTE_OPTIONS[key].has(answer)) return send(res,400,{error:"Для этой номинации нужно выбрать один из предложенных вариантов."});
     if(answer) clean[key]=answer;
   }
   if(!Object.keys(clean).length) return send(res,400,{error:"Выбери хотя бы одну номинацию."});
