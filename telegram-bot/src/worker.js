@@ -117,12 +117,13 @@ async function adminList(env, chat, status = "new") {
 async function openApp(env, chat, id, threadId) {
   const a = await env.DB.prepare("SELECT * FROM applications WHERE id=?").bind(id).first();
   if (!a) return say(env, chat, "Заявка не найдена.", threadId ? {message_thread_id:threadId} : {});
-  if (!threadId) {
-    const topic = await env.DB.prepare("SELECT thread_id FROM application_topics WHERE application_id=?").bind(id).first();
-    threadId = topic?.thread_id || null;
-  }
   const text = `<b>Заявка #${a.id}</b> · ${esc(a.status)}\nНик: ${esc(a.nickname)}\nTelegram ID: <code>${a.user_id}</code>\nUsername: @${esc(a.username)}\n\nО себе: ${esc(a.about)}\nОбщение: ${esc(a.social)}\nОткуда узнал: ${esc(a.source)}`;
-  return say(env, chat, text, { ...(threadId ? {message_thread_id:threadId} : {}), reply_markup:kb([[{text:"👀 Рассматриваю",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`}],[{text:"🔒 Закрыть заявку",callback_data:`close:${id}`} ]])});
+  const markup = kb([[{text:"👀 Рассматриваю",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`}],[{text:"🔒 Закрыть заявку",callback_data:`close:${id}`} ]]);
+  const user = {id:a.user_id,username:a.username,first_name:""};
+  const delivery = await sendToPersonTopic(env,user,a.nickname,text,{reply_markup:markup});
+  if (!delivery.sent.ok) return say(env,chat,"Не удалось открыть заявку #"+id+" в теме игрока: "+esc(delivery.sent.description || "ошибка Telegram"));
+  await env.DB.prepare("INSERT OR REPLACE INTO application_topics(application_id,chat_id,thread_id) VALUES(?,?,?)").bind(id,String(delivery.route.chatId),delivery.route.threadId || 0).run();
+  return delivery.sent;
 }
 async function handleMessage(env, m) {
   const chat = m.chat.id, uid = m.from.id, text = (m.text || "").trim();
