@@ -57,6 +57,8 @@ async function newApplication(env, user, answers) {
   const card = `🆕 <b>Новая заявка #${id}</b>\nИгрок: ${esc(user.first_name || "")} ${user.username ? "(@" + esc(user.username) + ")" : ""}\nTelegram ID: <code>${user.id}</code>\n\n<b>Ник:</b> ${esc(answers[0])}\n<b>О себе:</b> ${esc(answers[1])}\n<b>Общение:</b> ${esc(answers[2])}\n<b>Откуда узнал:</b> ${esc(answers[3])}\n\nСтатус: новая`;
   const markup = kb([[{text:"👀 Взять на рассмотрение",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]]);
   await say(env, groupId, card, {...(threadId ? {message_thread_id:threadId} : {}),reply_markup:markup});
+  // Сохраняем маршрут для всех сообщений игрока, пока заявка открыта.
+  await env.DB.prepare("INSERT INTO pending_questions(user_id,application_id,chat_id,thread_id) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET application_id=excluded.application_id,chat_id=excluded.chat_id,thread_id=excluded.thread_id").bind(user.id,id,String(groupId),threadId).run();
   // Reply-клавиатура вызывается командой /admin, а не дублируется на каждую заявку.
   await say(env, user.id, "Спасибо! Заявка отправлена администрации FIREON. Мы напишем тебе сюда, когда рассмотрим её.", {reply_markup:menu});
 }
@@ -126,8 +128,8 @@ async function handleMessage(env, m) {
   if (pending && chat !== Number(pending.chat_id)) {
     await env.DB.prepare("INSERT INTO messages(application_id,sender_id,body,created_at) VALUES(?,?,?,datetime('now'))").bind(pending.application_id,uid,text).run();
     await say(env,pending.chat_id,`📩 <b>Ответ игрока по заявке #${pending.application_id}</b>\n\n${esc(text)}`,pending.thread_id ? {message_thread_id:pending.thread_id} : {});
-    await env.DB.prepare("DELETE FROM pending_questions WHERE user_id=?").bind(uid).run();
-    return say(env,chat,"Ответ передан администрации FIREON.");
+    // Не удаляем маршрут после первого сообщения: игрок может отправить продолжение отдельными сообщениями.
+    return say(env,chat,"Сообщение передано администрации FIREON.");
   }
   if (s?.step === "support") {
     const admins = (env.ADMIN_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
@@ -175,8 +177,14 @@ async function handleCallback(env, q) {
     const status = action==="review"?"review":action==="approve"?"approved":"rejected";
     await env.DB.prepare("UPDATE applications SET status=?,updated_at=datetime('now') WHERE id=?").bind(status,id).run();
     const a=await env.DB.prepare("SELECT user_id,nickname FROM applications WHERE id=?").bind(id).first();
-    if (a && action==="approve") await say(env,a.user_id,"🎉 <b>Твоя заявка в FIREON одобрена!</b>\n\nIP: <code>fireon.gomc.fun</code>\nЧат: https://t.me/+qu6QnK_L-b04Yjcy\nКанал: https://t.me/fireon_mc\n\nНе забудь ознакомиться с правилами. Хорошей игры!");
-    if (a && action==="reject") await say(env,a.user_id,"Спасибо за интерес к FIREON. К сожалению, сейчас мы не можем принять заявку. Желаем найти подходящий сервер!");
+    if (a && action==="approve") {
+      await env.DB.prepare("DELETE FROM pending_questions WHERE user_id=?").bind(a.user_id).run();
+      await say(env,a.user_id,"🎉 <b>Твоя заявка в FIREON одобрена!</b>\n\nIP: <code>fireon.gomc.fun</code>\nЧат: https://t.me/+qu6QnK_L-b04Yjcy\nКанал: https://t.me/fireon_mc\n\nНе забудь ознакомиться с правилами. Хорошей игры!");
+    }
+    if (a && action==="reject") {
+      await env.DB.prepare("DELETE FROM pending_questions WHERE user_id=?").bind(a.user_id).run();
+      await say(env,a.user_id,"Спасибо за интерес к FIREON. К сожалению, сейчас мы не можем принять заявку. Желаем найти подходящий сервер!");
+    }
     await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Статус обновлён."});
     return openApp(env,chat,id,q.message.message_thread_id);
   }
