@@ -14,13 +14,9 @@ const esc = (s = "") => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt
 const kb = rows => ({ inline_keyboard: rows });
 const SITE_URL = "https://evgenus222.github.io/FireOn/";
 const menu = {
-  keyboard: [[{text:"📝 Подать заявку"}],[{text:"💬 Задать вопрос"}]],
+  keyboard: [[{text:"📝 Подать заявку"}],[{text:"💬 Задать вопрос"}],[{text:"🌐 Сайт FIREON"}]],
   resize_keyboard: true
 };
-const siteLink = { reply_markup: kb([[{text:"🌐 Открыть сайт FIREON",url:SITE_URL}]]) };
-async function sendSiteLink(env, chat_id) {
-  return say(env, chat_id, "🌐 Сайт сервера FIREON:", siteLink);
-}
 const adminMenu = {
   keyboard: [[{text:"🆕 Новые заявки"},{text:"🔎 На рассмотрении"}],[{text:"✅ Принятые"},{text:"❌ Отклонённые"}]],
   resize_keyboard: true,
@@ -112,7 +108,6 @@ async function newApplication(env, user, answers) {
   await env.DB.prepare("INSERT INTO pending_questions(user_id,application_id,chat_id,thread_id) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET application_id=excluded.application_id,chat_id=excluded.chat_id,thread_id=excluded.thread_id").bind(user.id,id,String(groupId),threadId).run();
   // Reply-клавиатура вызывается командой /admin, а не дублируется на каждую заявку.
   await say(env, user.id, "Спасибо! Заявка отправлена администрации FIREON. Мы напишем тебе сюда, когда рассмотрим её.", {reply_markup:menu});
-  await sendSiteLink(env, user.id);
 }
 async function adminList(env, chat, status = "new") {
   const rows = await env.DB.prepare("SELECT id,nickname,status,created_at FROM applications WHERE status=? ORDER BY id DESC LIMIT 20").bind(status).all();
@@ -136,8 +131,7 @@ async function handleMessage(env, m) {
   if (text === "/groupid" || text.startsWith("/groupid@")) return say(env, chat, `ID этого чата: <code>${chat}</code>`);
   if (text === "/start") {
     await clearState(env, uid);
-    await say(env, chat, "Привет! Это бот сервера <b>FIREON</b>. Здесь можно подать заявку или связаться с администрацией.", {reply_markup:menu});
-    return sendSiteLink(env, chat);
+    return say(env, chat, "Привет! Это бот сервера <b>FIREON</b>. Здесь можно подать заявку или связаться с администрацией.", {reply_markup:menu});
   }
   if (await isAdmin(env, uid, chat) && text.startsWith("/admin")) {
     await say(env, chat, "<b>Панель FIREON</b>", {reply_markup:kb([[{text:"🆕 Новые",callback_data:"list:new"},{text:"🔎 На рассмотрении",callback_data:"list:review"}],[{text:"✅ Принятые",callback_data:"list:approved"},{text:"❌ Отклонённые",callback_data:"list:rejected"}]])});
@@ -160,6 +154,7 @@ async function handleMessage(env, m) {
     await state(env,uid,"apply_nick","");
     return say(env,chat,"Начнём заявку в FIREON!\n\nНапиши свой ник в Minecraft.");
   }
+  if (text === "🌐 Сайт FIREON") return say(env, chat, '🌐 Сайт сервера FIREON: <a href="${SITE_URL}">Открыть сайт</a>');
   if (text === "💬 Задать вопрос") { await getPersonTopic(env,m.from); await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
   if (await isAdmin(env,uid,chat) && text.startsWith("/close ")) {
     const closeId=Number(text.slice(7).trim());
