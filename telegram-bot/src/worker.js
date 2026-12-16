@@ -45,19 +45,19 @@ async function newApplication(env, user, answers) {
   const id = r.meta.last_row_id;
   const groupId = env.ADMIN_GROUP_ID;
   if (!groupId) throw new Error("ADMIN_GROUP_ID is not configured");
+  let threadId = null;
   const topic = await tg(env, "createForumTopic", {chat_id:groupId, name:`Заявка #${id} — ${String(answers[0]).slice(0,45)}`});
-  if (!topic.ok) throw new Error("Не удалось создать тему заявки: "+topic.description);
-  const threadId = topic.result.message_thread_id;
-  await env.DB.prepare("INSERT INTO application_topics(application_id,chat_id,thread_id) VALUES(?,?,?)").bind(id,String(groupId),threadId).run();
+  if (topic.ok) {
+    threadId = topic.result.message_thread_id;
+    await env.DB.prepare("INSERT INTO application_topics(application_id,chat_id,thread_id) VALUES(?,?,?)").bind(id,String(groupId),threadId).run();
+  } else {
+    console.error("createForumTopic failed", topic);
+    await say(env, groupId, "⚠️ Не удалось создать отдельную тему для заявки #"+id+". Ошибка Telegram: "+esc(topic.description || "неизвестная ошибка")+". Заявка отправлена в General.");
+  }
   const card = `🆕 <b>Новая заявка #${id}</b>\nИгрок: ${esc(user.first_name || "")} ${user.username ? "(@" + esc(user.username) + ")" : ""}\nTelegram ID: <code>${user.id}</code>\n\n<b>Ник:</b> ${esc(answers[0])}\n<b>О себе:</b> ${esc(answers[1])}\n<b>Общение:</b> ${esc(answers[2])}\n<b>Откуда узнал:</b> ${esc(answers[3])}\n\nСтатус: новая`;
   const markup = kb([[{text:"👀 Взять на рассмотрение",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]]);
-  await say(env, groupId, card, {message_thread_id:threadId,reply_markup:markup});
-  await env.DB.prepare("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT)").run();
-  const panel = await env.DB.prepare("SELECT value FROM bot_settings WHERE key=?").bind("admin_keyboard_sent").first();
-  if (!panel) {
-    await say(env, groupId, "Панель администрации FIREON", {reply_markup:adminMenu});
-    await env.DB.prepare("INSERT OR IGNORE INTO bot_settings(key,value) VALUES(?,?)").bind("admin_keyboard_sent","1").run();
-  }
+  await say(env, groupId, card, {...(threadId ? {message_thread_id:threadId} : {}),reply_markup:markup});
+  // Reply-клавиатура вызывается командой /admin, а не дублируется на каждую заявку.
   await say(env, user.id, "Спасибо! Заявка отправлена администрации FIREON. Мы напишем тебе сюда, когда рассмотрим её.", {reply_markup:menu});
 }
 async function adminList(env, chat, status = "new") {
@@ -84,7 +84,8 @@ async function handleMessage(env, m) {
     return say(env, chat, "Привет! Это бот сервера <b>FIREON</b>. Здесь можно подать заявку или связаться с администрацией.", {reply_markup:menu});
   }
   if (await isAdmin(env, uid, chat) && text.startsWith("/admin")) {
-    return say(env, chat, "<b>Панель FIREON</b>", {reply_markup:kb([[{text:"🆕 Новые",callback_data:"list:new"},{text:"🔎 На рассмотрении",callback_data:"list:review"}],[{text:"✅ Принятые",callback_data:"list:approved"},{text:"❌ Отклонённые",callback_data:"list:rejected"}]])});
+    await say(env, chat, "<b>Панель FIREON</b>", {reply_markup:kb([[{text:"🆕 Новые",callback_data:"list:new"},{text:"🔎 На рассмотрении",callback_data:"list:review"}],[{text:"✅ Принятые",callback_data:"list:approved"},{text:"❌ Отклонённые",callback_data:"list:rejected"}]])});
+    return say(env, chat, "Панель администратора:", {reply_markup:adminMenu});
   }
   if (await isAdmin(env, uid, chat) && (text === "🆕 Новые заявки" || text === "🔎 На рассмотрении" || text === "✅ Принятые" || text === "❌ Отклонённые")) {
     const status = text === "🆕 Новые заявки" ? "new" : text === "🔎 На рассмотрении" ? "review" : text === "✅ Принятые" ? "approved" : "rejected";
@@ -105,7 +106,7 @@ async function handleMessage(env, m) {
     const appId = Number(payload.appId);
     const app = await env.DB.prepare("SELECT user_id FROM applications WHERE id=?").bind(appId).first();
     if (!app) { await clearState(env,uid); return say(env,chat,"Заявка не найдена."); }
-    const sent = await say(env, app.user_id, "💬 <b>Сообщение от администрации FIREON:</b>\\n\\n"+esc(text));
+    const sent = await say(env, app.user_id, "💬 <b>Сообщение от администрации FIREON:</b>\n\n"+esc(text));
     if (!sent.ok) {
       console.error("Could not deliver admin message to applicant", sent);
       await clearState(env,uid);
@@ -117,7 +118,7 @@ async function handleMessage(env, m) {
     return say(env,chat,"Сообщение отправлено игроку.",payload.threadId ? {message_thread_id:payload.threadId} : {});
   }
   if (s?.step === "support_admin_reply" && await isAdmin(env, uid, chat)) {
-    await say(env, Number(s.data), "💬 <b>Ответ администрации FIREON:</b>\\n\\n"+esc(text));
+    await say(env, Number(s.data), "💬 <b>Ответ администрации FIREON:</b>\n\n"+esc(text));
     await clearState(env,uid);
     return say(env,chat,"Ответ отправлен игроку.");
   }
