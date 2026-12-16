@@ -141,7 +141,18 @@ async function handleCallback(env, q) {
 }
 export default {
   async fetch(request, env) {
-    if (request.method==="GET") return new Response("FIREON Telegram bot is running.");
+    const url = new URL(request.url);
+    if (request.method==="GET" && url.pathname==="/") return new Response("FIREON Telegram bot is running.");
+    if (request.method==="POST" && url.pathname==="/setup") {
+      if (!env.WEBHOOK_SECRET || request.headers.get("X-Setup-Secret")!==env.WEBHOOK_SECRET) return new Response("Forbidden",{status:403});
+      if (!env.BOT_TOKEN) return new Response("BOT_TOKEN is missing",{status:500});
+      const result = await tg(env,"setWebhook",{
+        url: url.origin,
+        secret_token: env.WEBHOOK_SECRET,
+        allowed_updates: ["message","callback_query"]
+      });
+      return Response.json(result,{status:result.ok?200:502});
+    }
     if (request.method!=="POST") return new Response("Method not allowed",{status:405});
     if (env.WEBHOOK_SECRET && request.headers.get("X-Telegram-Bot-Api-Secret-Token")!==env.WEBHOOK_SECRET) return new Response("Forbidden",{status:403});
     const update=await request.json();
