@@ -1,0 +1,149 @@
+const API = (token, method) => `https://api.telegram.org/bot${token}/${method}`;
+
+async function tg(env, method, body) {
+  const r = await fetch(API(env.BOT_TOKEN, method), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await r.json();
+  if (!data.ok) console.error("Telegram API error", method, data);
+  return data;
+}
+const esc = (s = "") => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const kb = rows => ({ inline_keyboard: rows });
+const menu = {
+  keyboard: [[{text:"📝 Подать заявку"}],[{text:"💬 Задать вопрос"},{text:"ℹ️ О сервере"}]],
+  resize_keyboard: true
+};
+async function say(env, chat_id, text, extra = {}) {
+  return tg(env, "sendMessage", { chat_id, text, parse_mode:"HTML", ...extra });
+}
+async function state(env, uid, step, data = "") {
+  await env.DB.prepare("INSERT INTO sessions(user_id,step,data) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET step=excluded.step,data=excluded.data")
+    .bind(uid, step, data).run();
+}
+async function getState(env, uid) {
+  return await env.DB.prepare("SELECT step,data FROM sessions WHERE user_id=?").bind(uid).first();
+}
+async function clearState(env, uid) {
+  await env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(uid).run();
+}
+async function isAdmin(env, uid) {
+  return (env.ADMIN_IDS || "").split(",").map(x=>x.trim()).filter(Boolean).includes(String(uid));
+}
+async function newApplication(env, user, answers) {
+  const r = await env.DB.prepare("INSERT INTO applications(user_id,username,nickname,about,social,source,status,created_at) VALUES(?,?,?,?,?,?, 'new',datetime('now'))")
+    .bind(user.id, user.username || "", answers[0], answers[1], answers[2], answers[3]).run();
+  const id = r.meta.last_row_id;
+  const admins = (env.ADMIN_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
+  const card = `🆕 <b>Новая заявка #${id}</b>\nИгрок: ${esc(user.first_name || "")} ${user.username ? "(@" + esc(user.username) + ")" : ""}\nTelegram ID: <code>${user.id}</code>\n\n<b>Ник:</b> ${esc(answers[0])}\n<b>О себе:</b> ${esc(answers[1])}\n<b>Общение:</b> ${esc(answers[2])}\n<b>Откуда узнал:</b> ${esc(answers[3])}\n\nСтатус: новая`;
+  const markup = kb([[{text:"👀 Взять на рассмотрение",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]]);
+  for (const admin of admins) await say(env, admin, card, {reply_markup:markup});
+  await say(env, user.id, "Спасибо! Заявка отправлена администрации FIREON. Мы напишем тебе сюда, когда рассмотрим её.", {reply_markup:menu});
+}
+async function adminList(env, chat, status = "new") {
+  const rows = await env.DB.prepare("SELECT id,nickname,status,created_at FROM applications WHERE status=? ORDER BY id DESC LIMIT 20").bind(status).all();
+  if (!rows.results.length) return say(env, chat, "Заявок с таким статусом пока нет.");
+  for (const a of rows.results) await say(env, chat, `<b>#${a.id} · ${esc(a.nickname)}</b>\nСтатус: ${esc(a.status)} · ${esc(a.created_at)}`, {reply_markup:kb([[{text:"Открыть",callback_data:`open:${a.id}`} ]])});
+}
+async function openApp(env, chat, id) {
+  const a = await env.DB.prepare("SELECT * FROM applications WHERE id=?").bind(id).first();
+  if (!a) return say(env, chat, "Заявка не найдена.");
+  const text = `<b>Заявка #${a.id}</b> · ${esc(a.status)}\nНик: ${esc(a.nickname)}\nTelegram ID: <code>${a.user_id}</code>\nUsername: @${esc(a.username)}\n\nО себе: ${esc(a.about)}\nОбщение: ${esc(a.social)}\nОткуда узнал: ${esc(a.source)}`;
+  return say(env, chat, text, {reply_markup:kb([[{text:"👀 Рассматриваю",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]])});
+}
+async function handleMessage(env, m) {
+  const chat = m.chat.id, uid = m.from.id, text = (m.text || "").trim();
+  if (text === "/id") return say(env, chat, `Твой Telegram ID: <code>${uid}</code>`);
+  if (text === "/start") {
+    await clearState(env, uid);
+    return say(env, chat, "Привет! Это бот сервера <b>FIREON</b>. Здесь можно подать заявку или связаться с администрацией.", {reply_markup:menu});
+  }
+  if (await isAdmin(env, uid) && text.startsWith("/admin")) {
+    return say(env, chat, "<b>Панель FIREON</b>", {reply_markup:kb([[{text:"🆕 Новые",callback_data:"list:new"},{text:"🔎 На рассмотрении",callback_data:"list:review"}],[{text:"✅ Принятые",callback_data:"list:approved"},{text:"❌ Отклонённые",callback_data:"list:rejected"}]])});
+  }
+  if (await isAdmin(env, uid) && text.startsWith("/find ")) {
+    const q = text.slice(6).trim();
+    const rows = await env.DB.prepare("SELECT id,nickname,status FROM applications WHERE nickname LIKE ? ORDER BY id DESC LIMIT 10").bind("%"+q+"%").all();
+    if (!rows.results.length) return say(env, chat, "Ничего не найдено.");
+    for (const a of rows.results) await say(env, chat, `#${a.id} · ${esc(a.nickname)} · ${esc(a.status)}`, {reply_markup:kb([[{text:"Открыть",callback_data:`open:${a.id}`} ]])});
+    return;
+  }
+  const s = await getState(env, uid);
+  if (s?.step === "admin_reply" && await isAdmin(env, uid)) {
+    const app = await env.DB.prepare("SELECT user_id FROM applications WHERE id=?").bind(Number(s.data)).first();
+    if (!app) { await clearState(env,uid); return say(env,chat,"Заявка не найдена."); }
+    await say(env, app.user_id, "💬 <b>Сообщение от администрации FIREON:</b>\n\n"+esc(text));
+    await env.DB.prepare("INSERT INTO messages(application_id,sender_id,body,created_at) VALUES(?,?,?,datetime('now'))").bind(Number(s.data),uid,text).run();
+    await clearState(env,uid);
+    return say(env,chat,"Сообщение отправлено игроку.");
+  }
+  if (s?.step === "support" || s?.step === "support_reply") {
+    const admins = (env.ADMIN_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
+    const msg = `💬 <b>Вопрос игрока</b>\nОт: ${esc(m.from.first_name || "")} ${m.from.username ? "(@" + esc(m.from.username) + ")" : ""}\nID: <code>${uid}</code>\n\n${esc(text)}`;
+    for (const a of admins) await say(env,a,msg,{reply_markup:kb([[{text:"Ответить",callback_data:`supportreply:${uid}`} ]])});
+    return say(env,chat,"Сообщение передано администрации. Ответ придёт сюда.");
+  }
+  if (s?.step?.startsWith("apply_")) {
+    const answers = s.data ? JSON.parse(s.data) : [];
+    answers.push(text);
+    const steps = ["apply_nick","apply_about","apply_social","apply_source"];
+    const prompts = ["Напиши свой ник в Minecraft.","Коротко расскажи о себе: интересы, опыт игры и любые факты, которые считаешь важными.","Как ты относишься к общению с другими игроками и совместной игре?","Где ты узнал о FIREON?"];
+    if (answers.length < 4) {
+      await state(env,uid,steps[answers.length],JSON.stringify(answers));
+      return say(env,chat,prompts[answers.length]);
+    }
+    await clearState(env,uid);
+    return newApplication(env,m.from,answers);
+  }
+  if (text === "📝 Подать заявку" || text === "/apply") {
+    const existing = await env.DB.prepare("SELECT id,status FROM applications WHERE user_id=? AND status IN ('new','review') ORDER BY id DESC LIMIT 1").bind(uid).first();
+    if (existing) return say(env,chat,`У тебя уже есть заявка #${existing.id} со статусом «${esc(existing.status)}». Дождись ответа администрации.`);
+    await state(env,uid,"apply_nick","");
+    return say(env,chat,"Начнём заявку в FIREON!\n\nНапиши свой ник в Minecraft.");
+  }
+  if (text === "💬 Задать вопрос") { await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
+  if (text === "ℹ️ О сервере") return say(env,chat,"<b>FIREON</b> — Minecraft-сервер.\nIP: <code>fireon.gomc.fun</code>\nTelegram-чат: https://t.me/+qu6QnK_L-b04Yjcy\nКанал: https://t.me/fireon_mc");
+  if (await isAdmin(env,uid)) return say(env,chat,"Команды: /admin — панель, /find ник — поиск заявки, /id — твой Telegram ID.");
+  return say(env,chat,"Выбери действие в меню ниже или напиши /start.",{reply_markup:menu});
+}
+async function handleCallback(env, q) {
+  const uid=q.from.id, chat=q.message.chat.id, data=q.data || "";
+  if (data.startsWith("supportreply:") && await isAdmin(env,uid)) {
+    await state(env,uid,"support_reply",data.split(":")[1]);
+    return tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Напиши ответ следующим сообщением."});
+  }
+  if (!await isAdmin(env,uid)) return tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Нет доступа."});
+  const [action, raw] = data.split(":");
+  const id=Number(raw);
+  if (action==="list") { await adminList(env,chat,raw); }
+  if (action==="open") { await openApp(env,chat,id); }
+  if (action==="review" || action==="approve" || action==="reject") {
+    const status = action==="review"?"review":action==="approve"?"approved":"rejected";
+    await env.DB.prepare("UPDATE applications SET status=?,updated_at=datetime('now') WHERE id=?").bind(status,id).run();
+    const a=await env.DB.prepare("SELECT user_id,nickname FROM applications WHERE id=?").bind(id).first();
+    if (a && action==="approve") await say(env,a.user_id,"🎉 <b>Твоя заявка в FIREON одобрена!</b>\n\nIP: <code>fireon.gomc.fun</code>\nЧат: https://t.me/+qu6QnK_L-b04Yjcy\nКанал: https://t.me/fireon_mc\n\nНе забудь ознакомиться с правилами. Хорошей игры!");
+    if (a && action==="reject") await say(env,a.user_id,"Спасибо за интерес к FIREON. К сожалению, сейчас мы не можем принять заявку. Желаем найти подходящий сервер!");
+    await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Статус обновлён."});
+    return openApp(env,chat,id);
+  }
+  if (action==="reply" || action==="ask") {
+    await state(env,uid,"admin_reply",String(id));
+    await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:action==="ask"?"Напиши уточняющий вопрос.":"Напиши сообщение игроку."});
+    return say(env,chat,`Напиши сообщение для игрока по заявке #${id} следующим сообщением.`);
+  }
+}
+export default {
+  async fetch(request, env) {
+    if (request.method==="GET") return new Response("FIREON Telegram bot is running.");
+    if (request.method!=="POST") return new Response("Method not allowed",{status:405});
+    if (env.WEBHOOK_SECRET && request.headers.get("X-Telegram-Bot-Api-Secret-Token")!==env.WEBHOOK_SECRET) return new Response("Forbidden",{status:403});
+    const update=await request.json();
+    try {
+      if (update.message) await handleMessage(env,update.message);
+      if (update.callback_query) await handleCallback(env,update.callback_query);
+    } catch(e) { console.error(e); }
+    return new Response("ok");
+  }
+};
