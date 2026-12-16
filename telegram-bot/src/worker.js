@@ -144,7 +144,7 @@ async function handleMessage(env, m) {
     if (!Number.isInteger(closeId) || closeId<=0) return say(env,chat,"Использование: /close НОМЕР_ЗАЯВКИ");
     const a=await env.DB.prepare("SELECT user_id FROM applications WHERE id=?").bind(closeId).first();
     if (!a) return say(env,chat,"Заявка не найдена.");
-    await env.DB.prepare("UPDATE applications SET status='closed',updated_at=datetime('now') WHERE id=?").bind(closeId).run();
+    await env.DB.prepare("UPDATE applications SET status='rejected',updated_at=datetime('now') WHERE id=?").bind(closeId).run();
     await env.DB.prepare("DELETE FROM pending_questions WHERE user_id=? AND application_id=?").bind(a.user_id,closeId).run();
     await say(env,a.user_id,"Заявка FIREON #"+closeId+" закрыта администрацией. Теперь ты можешь подать новую заявку или задать вопрос.");
     return say(env,chat,"Заявка #"+closeId+" закрыта.");
@@ -239,7 +239,7 @@ async function handleCallback(env, q) {
   if (action==="close") {
     const a=await env.DB.prepare("SELECT user_id FROM applications WHERE id=?").bind(id).first();
     if (!a) return tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Заявка не найдена."});
-    await env.DB.prepare("UPDATE applications SET status='closed',updated_at=datetime('now') WHERE id=?").bind(id).run();
+    await env.DB.prepare("UPDATE applications SET status='rejected',updated_at=datetime('now') WHERE id=?").bind(id).run();
     await env.DB.prepare("DELETE FROM pending_questions WHERE user_id=? AND application_id=?").bind(a.user_id,id).run();
     await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Заявка закрыта."});
     await say(env,a.user_id,"Заявка FIREON #"+id+" закрыта администрацией. Теперь ты можешь подать новую заявку или задать вопрос.");
