@@ -9,8 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import java.net.HttpURLConnection
-import java.net.URL
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -55,8 +53,6 @@ import java.time.LocalTime
 import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 
 private val Bg = Color(0xFF11100F)
 private val Surface1 = Color(0xFF201B19)
@@ -193,11 +189,9 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
     var lead by remember { mutableIntStateOf(prefs.getInt("lead", 2)) }
     var breaks by remember { mutableStateOf(loadBreaks(prefs)) }
     var chatMessages by remember { mutableStateOf(loadChatMessages(prefs)) }
-    var chatEndpoint by remember { mutableStateOf(prefs.getString("chatEndpoint", "") ?: "") }
     var chatInput by remember { mutableStateOf("") }
     var chatBusy by remember { mutableStateOf(false) }
     var chatError by remember { mutableStateOf("") }
-    val chatScope = rememberCoroutineScope()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var toast by remember { mutableStateOf("") }
 
@@ -219,24 +213,16 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
         prefs.edit().putString("chatMessages", arr.toString()).apply()
     }
     fun sendChat() {
-        val text = chatInput.trim()
-        if (text.isEmpty() || chatBusy) return
-        if (chatEndpoint.isBlank()) { chatError = "Сначала добавь адрес сервера Искры. Инструкция есть в карточке подключения."; return }
-        val updated = chatMessages + ChatMessage("user", text)
-        chatMessages = updated
+        val message = chatInput.trim()
+        if (message.isEmpty() || chatBusy) return
+        chatMessages = chatMessages + ChatMessage("user", message)
         chatInput = ""
-        persistChat()
-        chatBusy = true
         chatError = ""
-        chatScope.launch {
-            try {
-                val answer = withContext(Dispatchers.IO) { requestIskraReply(chatEndpoint, updated.takeLast(24)) }
-                chatMessages = chatMessages + ChatMessage("assistant", answer)
-                persistChat()
-            } catch (e: Exception) {
-                chatError = e.message ?: "Не получилось связаться с Искрой. Проверь адрес сервера и интернет."
-            } finally { chatBusy = false }
-        }
+        chatBusy = true
+        val reply = makeOfflineIskraReply(message, chatMessages)
+        chatMessages = chatMessages + ChatMessage("assistant", reply)
+        persistChat()
+        chatBusy = false
     }
     fun addReminder(at: LocalDateTime, message: String) {
         val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
@@ -285,7 +271,7 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
         ) { padding ->
             when (tab) {
                 0 -> HomeFox(padding, tasks, mood, { mood = it; prefs.edit().putString("mood", it).apply() }, { tab = 1 }, { tab = 3 })
-                1 -> ChatFox(padding, chatMessages, chatEndpoint, { chatEndpoint = it; prefs.edit().putString("chatEndpoint", it.trim()).apply() }, chatInput, { chatInput = it }, chatBusy, chatError, { chatError = "" }, ::sendChat, {
+                1 -> ChatFox(padding, chatMessages, chatInput, { chatInput = it }, chatBusy, chatError, { chatError = "" }, ::sendChat, {
                     chatMessages = emptyList(); persistChat(); chatError = "История переписки очищена."
                 })
                 2 -> BreaksFox(padding, breaks, breakName, { breakName = it }, breakStart, { breakStart = it }, breakEnd, { breakEnd = it }, lead, { lead = it; prefs.edit().putInt("lead", it).apply() }, ::addBreak, reminderInput, { reminderInput = it }, reminderTime, { reminderTime = it }, {
@@ -482,27 +468,18 @@ private fun BreaksFox(padding: PaddingValues, breaks: List<BreakPlan>, name: Str
 
 @Composable
 private fun ChatFox(
-    padding: PaddingValues, messages: List<ChatMessage>, endpoint: String,
-    onEndpoint: (String) -> Unit, input: String, onInput: (String) -> Unit,
+    padding: PaddingValues, messages: List<ChatMessage>,
+    input: String, onInput: (String) -> Unit,
     busy: Boolean, error: String, onClearError: () -> Unit,
     onSend: () -> Unit, onClearHistory: () -> Unit
 ) {
-    var showSettings by remember { mutableStateOf(endpoint.isBlank()) }
     Column(Modifier.fillMaxSize().padding(padding)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             FoxBuddy(48)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Поговорим?", color = Cream, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Искра на связи", color = Sage, fontSize = 12.sp)
-            }
-            TextButton(onClick = { showSettings = !showSettings }) { Text("Настроить", color = Peach) }
-        }
-        if (showSettings) {
-            var urlDraft by remember(endpoint) { mutableStateOf(endpoint) }
-            FormCard("Подключение Искры", "Для настоящих ответов нужен небольшой сервер-посредник. Он хранит секретный ключ отдельно от приложения. Инструкция есть в lumi-android/worker.") {
-                OutlinedTextField(value = urlDraft, onValueChange = { urlDraft = it }, label = { Text("Адрес сервера /chat") }, placeholder = { Text("https://iskra-chat.example.workers.dev") }, modifier = Modifier.fillMaxWidth(), singleLine = true, colors = foxFieldColors())
-                Button(onClick = { onEndpoint(urlDraft.trim()); showSettings = false }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Bg)) { Text("Сохранить адрес") }
+                Text("Работаю прямо на устройстве · без интернета", color = Sage, fontSize = 11.sp)
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -510,9 +487,9 @@ private fun ChatFox(
                 Surface(color = Surface1, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         FoxBuddy(82)
-                        Text("Привет! Я Искра.", color = Peach, fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                        Text("Можем обсудить что угодно: как прошёл день, какую-нибудь странную идею, игру, фильм или просто поболтать. Не обязательно приходить с проблемой или целью.", color = Muted, fontSize = 14.sp)
-                        Text("С чего начнём?", color = Cream, fontSize = 13.sp)
+                        Text("Привет! Я Искра 🦊", color = Peach, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                        Text("Я пока учусь разговаривать и отвечаю офлайн — без сервера и интернета. Можем поболтать, выбрать настроение, сыграть в словесную игру или придумать что-нибудь интересное.", color = Muted, fontSize = 14.sp)
+                        Text("Напиши мне что-нибудь :)", color = Cream, fontSize = 13.sp)
                     }
                 }
             }
@@ -530,7 +507,7 @@ private fun ChatFox(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(17.dp), color = Orange, strokeWidth = 2.dp)
                     Spacer(Modifier.width(9.dp))
-                    Text("Искра подбирает слова…", color = Muted, fontSize = 12.sp)
+                    Text("Искра думает…", color = Muted, fontSize = 12.sp)
                 }
             }
         }
@@ -545,6 +522,36 @@ private fun ChatFox(
         Row(Modifier.fillMaxWidth().padding(bottom = 5.dp), horizontalArrangement = Arrangement.Center) {
             TextButton(onClick = onClearHistory) { Text("Очистить историю", color = Muted, fontSize = 11.sp) }
         }
+    }
+}
+
+private fun makeOfflineIskraReply(message: String, history: List<ChatMessage>): String {
+    val text = message.lowercase().trim()
+    val previousUser = history.dropLast(1).lastOrNull { it.role == "user" }?.content
+    return when {
+        listOf("привет", "хай", "здравствуй", "доброе утро", "добрый вечер").any { text.startsWith(it) } ->
+            listOf("Привет-привет! 🦊 Что сегодня интересного происходит?", "О, ты заглянул! Как настроение?", "Привет! Я как раз собиралась придумать что-нибудь любопытное. Как ты?").random()
+        listOf("грустно", "плохо", "тяжело", "обидно", "одиноко", "устал", "устала", "не очень").any { text.contains(it) } ->
+            "Ох, звучит непросто. Не буду торопить тебя с советами. Хочешь рассказать, что случилось, или лучше отвлечёмся на что-нибудь лёгкое?"
+        listOf("рад", "рада", "счастлив", "счастлива", "получилось", "ура", "классно", "круто").any { text.contains(it) } ->
+            "Урааа! ✨ Расскажи подробности — хочу понять, что именно сделало этот момент таким классным!"
+        listOf("спасибо", "благодарю").any { text.contains(it) } ->
+            "Всегда пожалуйста! 🦊 Мне нравится быть полезной. Есть ещё что-нибудь, что хочется обсудить?"
+        listOf("кто ты", "ты кто", "расскажи о себе").any { text.contains(it) } ->
+            "Я Искра — маленькая любопытная лисичка-компаньон. Пока я работаю офлайн, поэтому не знаю всего на свете, но могу поддержать беседу, предложить игру или помочь разложить мысли по полочкам."
+        listOf("шутк", "смешн", "анекдот").any { text.contains(it) } ->
+            "Почему лисы не спорят с будильником? Потому что знают: рано или поздно он всё равно заорёт. 🦊 Хочешь ещё одну?"
+        listOf("загадк", "игра", "поигра").any { text.contains(it) } ->
+            "Мини-загадка! Что становится мокрее, пока сушит? Напиши свой вариант — проверим! 🌟"
+        text.contains("скучно") ->
+            "Давай устроим маленький выбор без последствий: придумать странний мир, сыграть в загадки или сочинить историю по трём случайным словам?"
+        text.endsWith("?") ->
+            "Хороший вопрос! Я сейчас офлайн и могу ошибаться, поэтому не буду притворяться всезнайкой. Могу вместе с тобой поразмышлять. Что в этом вопросе для тебя самое интересное?"
+        text.length < 18 ->
+            "Я тебя услышала. Расскажешь чуть подробнее? Мне хочется правильно понять, а не додумывать за тебя. 🦊"
+        else ->
+            "Хм, я об этом задумалась. Пока мой офлайн-мозг умеет отвечать по простым темам, но я могу поддержать разговор. " +
+                if (previousUser != null) "Ты до этого говорил(а): «${previousUser.take(70)}». Это связано с тем, что ты написал(а) сейчас?" else "Что в этой мысли для тебя самое важное?"
     }
 }
 
