@@ -58,21 +58,34 @@ async function isAdmin(env, uid, chatId) {
   const group = env.ADMIN_GROUP_ID && String(chatId) === String(env.ADMIN_GROUP_ID);
   return personal || !!group;
 }
+async function getPersonTopic(env, user, nickname = "") {
+  const groupId = String(env.ADMIN_GROUP_ID || "");
+  if (!groupId) throw new Error("ADMIN_GROUP_ID is not configured");
+  const saved = await env.DB.prepare("SELECT chat_id,thread_id FROM user_topics WHERE user_id=?").bind(user.id).first();
+  if (saved) return {chatId:saved.chat_id,threadId:saved.thread_id};
+  const old = await env.DB.prepare("SELECT t.chat_id,t.thread_id FROM application_topics t JOIN applications a ON a.id=t.application_id WHERE a.user_id=? ORDER BY a.id DESC LIMIT 1").bind(user.id).first();
+  if (old) {
+    await env.DB.prepare("INSERT OR REPLACE INTO user_topics(user_id,chat_id,thread_id) VALUES(?,?,?)").bind(user.id,old.chat_id,old.thread_id).run();
+    return {chatId:old.chat_id,threadId:old.thread_id};
+  }
+  const displayName = [user.first_name || "",user.last_name || ""].join(" ").trim() || (user.username ? "@"+user.username : String(user.id));
+  const topic = await tg(env,"createForumTopic",{chat_id:groupId,name:("👤 "+(nickname ? nickname+" · " : "")+displayName).slice(0,120)});
+  if (!topic.ok) {
+    await say(env,groupId,"⚠️ Не удалось создать личную тему для "+esc(displayName)+". Ошибка Telegram: "+esc(topic.description || "неизвестная ошибка")+". Проверь право «Управление темами» у бота.");
+    return {chatId:groupId,threadId:null};
+  }
+  const threadId=topic.result.message_thread_id;
+  await env.DB.prepare("INSERT OR REPLACE INTO user_topics(user_id,chat_id,thread_id) VALUES(?,?,?)").bind(user.id,groupId,threadId).run();
+  return {chatId:groupId,threadId};
+}
 async function newApplication(env, user, answers) {
   const r = await env.DB.prepare("INSERT INTO applications(user_id,username,nickname,about,social,source,status,created_at) VALUES(?,?,?,?,?,?, 'new',datetime('now'))")
     .bind(user.id, user.username || "", answers[0], answers[1], answers[2], answers[3]).run();
   const id = r.meta.last_row_id;
-  const groupId = env.ADMIN_GROUP_ID;
-  if (!groupId) throw new Error("ADMIN_GROUP_ID is not configured");
-  let threadId = null;
-  const topic = await tg(env, "createForumTopic", {chat_id:groupId, name:`Заявка #${id} — ${String(answers[0]).slice(0,45)}`});
-  if (topic.ok) {
-    threadId = topic.result.message_thread_id;
-    await env.DB.prepare("INSERT INTO application_topics(application_id,chat_id,thread_id) VALUES(?,?,?)").bind(id,String(groupId),threadId).run();
-  } else {
-    console.error("createForumTopic failed", topic);
-    await say(env, groupId, "⚠️ Не удалось создать отдельную тему для заявки #"+id+". Ошибка Telegram: "+esc(topic.description || "неизвестная ошибка")+". Заявка отправлена в General.");
-  }
+  const route = await getPersonTopic(env,user,answers[0]);
+  const groupId = route.chatId;
+  const threadId = route.threadId;
+  await env.DB.prepare("INSERT OR REPLACE INTO application_topics(application_id,chat_id,thread_id) VALUES(?,?,?)").bind(id,String(groupId),threadId || 0).run();
   const card = `🆕 <b>Новая заявка #${id}</b>\nИгрок: ${esc(user.first_name || "")} ${user.username ? "(@" + esc(user.username) + ")" : ""}\nTelegram ID: <code>${user.id}</code>\n\n<b>Ник:</b> ${esc(answers[0])}\n<b>О себе:</b> ${esc(answers[1])}\n<b>Общение:</b> ${esc(answers[2])}\n<b>Откуда узнал:</b> ${esc(answers[3])}\n\nСтатус: новая`;
   const markup = kb([[{text:"👀 Взять на рассмотрение",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]]);
   await say(env, groupId, card, {...(threadId ? {message_thread_id:threadId} : {}),reply_markup:markup});
@@ -119,6 +132,13 @@ async function handleMessage(env, m) {
     for (const a of rows.results) await say(env, chat, `#${a.id} · ${esc(a.nickname)} · ${esc(a.status)}`, {reply_markup:kb([[{text:"Открыть",callback_data:`open:${a.id}`} ]])});
     return;
   }
+  if (text === "📝 Подать заявку" || text === "/apply") {
+    const existing = await env.DB.prepare("SELECT id,status FROM applications WHERE user_id=? AND status IN ('new','review') ORDER BY id DESC LIMIT 1").bind(uid).first();
+    if (existing) return say(env,chat,`У тебя уже есть заявка #${existing.id} со статусом «${esc(existing.status)}». Дождись ответа администрации.`);
+    await state(env,uid,"apply_nick","");
+    return say(env,chat,"Начнём заявку в FIREON!\n\nНапиши свой ник в Minecraft.");
+  }
+  if (text === "💬 Задать вопрос") { await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
   const s = await getState(env, uid);
   if (s?.step === "admin_reply" && await isAdmin(env, uid, chat)) {
     const payload = JSON.parse(s.data || "{}");
@@ -167,15 +187,14 @@ async function handleMessage(env, m) {
     return say(env,chat,"Сообщение передано администрации FIREON.");
   }
   if (s?.step === "support") {
-    const groupId = env.ADMIN_GROUP_ID;
-    if (!groupId) return say(env,chat,"Связь с администрацией временно недоступна.");
+    const route = await getPersonTopic(env,m.from);
     const msg = `💬 <b>Сообщение игрока</b>\nОт: ${esc(m.from.first_name || "")} ${m.from.username ? "(@" + esc(m.from.username) + ")" : ""}\nID: <code>${uid}</code>`;
-    await say(env,groupId,msg,{reply_markup:kb([[{text:"Ответить",callback_data:`supportreply:${uid}`} ]])});
+    await say(env,route.chatId,msg,{...(route.threadId ? {message_thread_id:route.threadId} : {}),reply_markup:kb([[{text:"Ответить",callback_data:`supportreply:${uid}`} ]])});
     if (hasMedia(m)) {
-      const copied = await forwardMedia(env,m,groupId);
+      const copied = await forwardMedia(env,m,route.chatId,route.threadId);
       if (!copied.ok) return say(env,chat,"Не получилось передать вложение администрации. Попробуй ещё раз.");
     } else {
-      await say(env,groupId,esc(text));
+      await say(env,route.chatId,esc(text),route.threadId ? {message_thread_id:route.threadId} : {});
     }
     return say(env,chat,"Сообщение передано администрации. Ответ придёт сюда.");
   }
@@ -191,13 +210,7 @@ async function handleMessage(env, m) {
     await clearState(env,uid);
     return newApplication(env,m.from,answers);
   }
-  if (text === "📝 Подать заявку" || text === "/apply") {
-    const existing = await env.DB.prepare("SELECT id,status FROM applications WHERE user_id=? AND status IN ('new','review') ORDER BY id DESC LIMIT 1").bind(uid).first();
-    if (existing) return say(env,chat,`У тебя уже есть заявка #${existing.id} со статусом «${esc(existing.status)}». Дождись ответа администрации.`);
-    await state(env,uid,"apply_nick","");
-    return say(env,chat,"Начнём заявку в FIREON!\n\nНапиши свой ник в Minecraft.");
-  }
-  if (text === "💬 Задать вопрос") { await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
+
 
   // Не отвечаем на произвольные сообщения: это убирает спам во время обсуждений.
   return;
@@ -274,6 +287,7 @@ export default {
     try {
       await env.DB.prepare("CREATE TABLE IF NOT EXISTS application_topics (application_id INTEGER PRIMARY KEY, chat_id TEXT NOT NULL, thread_id INTEGER NOT NULL)").run();
       await env.DB.prepare("CREATE TABLE IF NOT EXISTS pending_questions (user_id INTEGER PRIMARY KEY, application_id INTEGER NOT NULL, chat_id TEXT NOT NULL, thread_id INTEGER)").run();
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS user_topics (user_id INTEGER PRIMARY KEY, chat_id TEXT NOT NULL, thread_id INTEGER NOT NULL)").run();
       if (update.message) await handleMessage(env,update.message);
       if (update.callback_query) await handleCallback(env,update.callback_query);
     } catch(e) { console.error(e); }
