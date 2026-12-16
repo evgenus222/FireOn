@@ -9,6 +9,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import java.net.HttpURLConnection
+import java.net.URL
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -50,6 +52,9 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 
 private val Bg = Color(0xFF11100F)
 private val Surface1 = Color(0xFF201B19)
@@ -59,8 +64,8 @@ private val Peach = Color(0xFFFFC49A)
 private val Cream = Color(0xFFFFF1E5)
 private val Sage = Color(0xFFB7D8B5)
 private val Muted = Color(0xFFB5A69D)
-private const val CHANNEL_ID = "lisyonok_reminders"
-private const val PREFS = "lumi"
+private const val CHANNEL_ID = "iskra_reminders"
+private const val PREFS = "iskra"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,7 +81,7 @@ class MainActivity : ComponentActivity() {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         createChannel(context)
-        val title = intent.getStringExtra("title") ?: "Лисёнок напоминает"
+        val title = intent.getStringExtra("title") ?: "Искра напоминает"
         val body = intent.getStringExtra("body") ?: "Пора!"
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(context, CHANNEL_ID)
@@ -110,7 +115,7 @@ class BootReceiver : BroadcastReceiver() {
 
 private fun createChannel(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
-        val channel = NotificationChannel(CHANNEL_ID, "Напоминания Лисёнка", NotificationManager.IMPORTANCE_HIGH)
+        val channel = NotificationChannel(CHANNEL_ID, "Напоминания Искры", NotificationManager.IMPORTANCE_HIGH)
         channel.description = "Перерывы, планы и мягкие напоминания"
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
     }
@@ -166,6 +171,7 @@ private fun timeToday(value: String): LocalDateTime? = try {
 } catch (_: Exception) { null }
 
 private data class FoxTask(val title: String, val done: Boolean = false)
+private data class ChatMessage(val role: String, val content: String)
 private data class BreakPlan(val name: String, val start: String, val end: String)
 
 @Composable
@@ -184,8 +190,12 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
     var breakEnd by remember { mutableStateOf("13:15") }
     var lead by remember { mutableIntStateOf(prefs.getInt("lead", 2)) }
     var breaks by remember { mutableStateOf(loadBreaks(prefs)) }
-    var focusMinutes by remember { mutableIntStateOf(15) }
-    var focusEnd by remember { mutableLongStateOf(prefs.getLong("focusEnd", 0L)) }
+    var chatMessages by remember { mutableStateOf(loadChatMessages(prefs)) }
+    var chatEndpoint by remember { mutableStateOf(prefs.getString("chatEndpoint", "") ?: "") }
+    var chatInput by remember { mutableStateOf("") }
+    var chatBusy by remember { mutableStateOf(false) }
+    var chatError by remember { mutableStateOf("") }
+    val chatScope = rememberCoroutineScope()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var toast by remember { mutableStateOf("") }
 
@@ -200,6 +210,31 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
         val arr = JSONArray()
         breaks.forEach { arr.put(JSONObject().put("name", it.name).put("start", it.start).put("end", it.end)) }
         prefs.edit().putString("breaks", arr.toString()).apply()
+    }
+    fun persistChat() {
+        val arr = JSONArray()
+        chatMessages.forEach { arr.put(JSONObject().put("role", it.role).put("content", it.content)) }
+        prefs.edit().putString("chatMessages", arr.toString()).apply()
+    }
+    fun sendChat() {
+        val text = chatInput.trim()
+        if (text.isEmpty() || chatBusy) return
+        if (chatEndpoint.isBlank()) { chatError = "Сначала добавь адрес сервера Искры. Инструкция есть в карточке подключения."; return }
+        val updated = chatMessages + ChatMessage("user", text)
+        chatMessages = updated
+        chatInput = ""
+        persistChat()
+        chatBusy = true
+        chatError = ""
+        chatScope.launch {
+            try {
+                val answer = withContext(Dispatchers.IO) { requestIskraReply(chatEndpoint, updated.takeLast(24)) }
+                chatMessages = chatMessages + ChatMessage("assistant", answer)
+                persistChat()
+            } catch (e: Exception) {
+                chatError = e.message ?: "Не получилось связаться с Искрой. Проверь адрес сервера и интернет."
+            } finally { chatBusy = false }
+        }
     }
     fun addReminder(at: LocalDateTime, message: String) {
         val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
@@ -234,10 +269,10 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
             containerColor = Bg,
             bottomBar = {
                 NavigationBar(containerColor = Surface1, contentColor = Muted) {
-                    listOf("Домой", "Фокус", "Перерывы", "Записки").forEachIndexed { index, label ->
+                    listOf("Домой", "Искра", "Перерывы", "Записки").forEachIndexed { index, label ->
                         NavigationBarItem(
                             selected = tab == index, onClick = { tab = index },
-                            icon = { Icon(when(index) { 0 -> Icons.Default.Lightbulb; 1 -> Icons.Default.Timer; 2 -> Icons.Default.Schedule; else -> Icons.Default.Check }, null) },
+                            icon = { Icon(when(index) { 0 -> Icons.Default.Lightbulb; 1 -> Icons.Default.Favorite; 2 -> Icons.Default.Schedule; else -> Icons.Default.Check }, null) },
                             label = { Text(label, fontSize = 10.sp) },
                             colors = NavigationBarItemDefaults.colors(selectedIconColor = Orange, selectedTextColor = Peach, indicatorColor = Surface2, unselectedIconColor = Muted, unselectedTextColor = Muted)
                         )
@@ -247,16 +282,10 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
             snackbarHost = { SnackbarHost(hostState = remember { SnackbarHostState() }) }
         ) { padding ->
             when (tab) {
-                0 -> HomeFox(padding, tasks, mood, { mood = it; prefs.edit().putString("mood", it).apply() }, { tab = 1 }, { tab = 2 })
-                1 -> FocusFox(padding, focusMinutes, { focusMinutes = it }, focusEnd, now, {
-                    val end = System.currentTimeMillis() + focusMinutes * 60000L
-                    focusEnd = end; prefs.edit().putLong("focusEnd", end).apply()
-                    saveAlarm(context, end, "Фокус завершён ✨", "Ты уделил(а) время важному. Сделай паузу, если хочется.", 70123)
-                    toast = "Тихий спринт начался на $focusMinutes минут."
-                }, {
-                    cancelAlarm(context, 70123)
-                    focusEnd = 0L; prefs.edit().putLong("focusEnd", 0L).apply(); toast = "Спринт остановлен. Никаких штрафов."
-                }, tasks.filter { !it.done }.take(1).firstOrNull()?.title ?: "Выбери одно небольшое дело")
+                0 -> HomeFox(padding, tasks, mood, { mood = it; prefs.edit().putString("mood", it).apply() }, { tab = 1 }, { tab = 3 })
+                1 -> ChatFox(padding, chatMessages, chatEndpoint, { chatEndpoint = it; prefs.edit().putString("chatEndpoint", it.trim()).apply() }, chatInput, { chatInput = it }, chatBusy, chatError, { chatError = "" }, ::sendChat, {
+                    chatMessages = emptyList(); persistChat(); chatError = "История переписки очищена."
+                })
                 2 -> BreaksFox(padding, breaks, breakName, { breakName = it }, breakStart, { breakStart = it }, breakEnd, { breakEnd = it }, lead, { lead = it; prefs.edit().putInt("lead", it).apply() }, ::addBreak, reminderInput, { reminderInput = it }, reminderTime, { reminderTime = it }, {
                     val at = timeToday(reminderTime)
                     if (at == null) toast = "Введи время как 18:30" else addReminder(at, reminderInput)
@@ -284,7 +313,7 @@ private fun HomeFox(padding: PaddingValues, tasks: List<FoxTask>, mood: String, 
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("ЛИСЁНОК", color = Orange, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                    Text("ИСКРА", color = Orange, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
                     Spacer(Modifier.height(6.dp))
                     Text("Твой тихий уголок.", color = Cream, fontSize = 27.sp, fontWeight = FontWeight.Bold)
                     Text("Не нужно справляться со всем сразу.", color = Muted, fontSize = 13.sp)
@@ -298,8 +327,8 @@ private fun HomeFox(padding: PaddingValues, tasks: List<FoxTask>, mood: String, 
                     FoxBuddy(68)
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Искра рядом", color = Peach, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("Привет! Давай выберем только один следующий шаг. Остальное подождёт.", color = Muted, fontSize = 13.sp)
+                        Text("Я — Искра 🦊", color = Peach, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Привет! Если хочется поговорить — я здесь. А если нет, можем просто помолчать.", color = Muted, fontSize = 13.sp)
                     }
                 }
             }
@@ -332,7 +361,7 @@ private fun HomeFox(padding: PaddingValues, tasks: List<FoxTask>, mood: String, 
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionTile("10 минут", "Начать мягко", "⏳", Modifier.weight(1f), onFocus)
+                ActionTile("Поговорить", "Я слушаю", "🦊", Modifier.weight(1f), onFocus)
                 ActionTile("Выгрузить мысли", "Записать всё", "✍️", Modifier.weight(1f), onNotes)
             }
         }
@@ -447,6 +476,107 @@ private fun BreaksFox(padding: PaddingValues, breaks: List<BreakPlan>, name: Str
         item { Text("Если уведомления запрещены в настройках Android, напоминания могут не появляться. Разреши уведомления для приложения.", color = Muted, fontSize = 11.sp) }
     }
 }
+
+
+@Composable
+private fun ChatFox(
+    padding: PaddingValues, messages: List<ChatMessage>, endpoint: String,
+    onEndpoint: (String) -> Unit, input: String, onInput: (String) -> Unit,
+    busy: Boolean, error: String, onClearError: () -> Unit,
+    onSend: () -> Unit, onClearHistory: () -> Unit
+) {
+    var showSettings by remember { mutableStateOf(endpoint.isBlank()) }
+    Column(Modifier.fillMaxSize().padding(padding)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            FoxBuddy(48)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Поговорим?", color = Cream, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("Искра на связи", color = Sage, fontSize = 12.sp)
+            }
+            TextButton(onClick = { showSettings = !showSettings }) { Text("Настроить", color = Peach) }
+        }
+        if (showSettings) {
+            var urlDraft by remember(endpoint) { mutableStateOf(endpoint) }
+            FormCard("Подключение Искры", "Для настоящих ответов нужен небольшой сервер-посредник. Он хранит секретный ключ отдельно от приложения. Инструкция есть в lumi-android/worker.") {
+                OutlinedTextField(value = urlDraft, onValueChange = { urlDraft = it }, label = { Text("Адрес сервера /chat") }, placeholder = { Text("https://iskra-chat.example.workers.dev") }, modifier = Modifier.fillMaxWidth(), singleLine = true, colors = foxFieldColors())
+                Button(onClick = { onEndpoint(urlDraft.trim()); showSettings = false }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Bg)) { Text("Сохранить адрес") }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (messages.isEmpty()) item {
+                Surface(color = Surface1, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FoxBuddy(82)
+                        Text("Привет! Я Искра.", color = Peach, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                        Text("Можем обсудить что угодно: как прошёл день, какую-нибудь странную идею, игру, фильм или просто поболтать. Не обязательно приходить с проблемой или целью.", color = Muted, fontSize = 14.sp)
+                        Text("С чего начнём?", color = Cream, fontSize = 13.sp)
+                    }
+                }
+            }
+            itemsIndexed(messages) { _, message ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.role == "user") Arrangement.End else Arrangement.Start) {
+                    Surface(color = if (message.role == "user") Surface2 else Surface1, shape = RoundedCornerShape(18.dp), modifier = Modifier.widthIn(max = 310.dp)) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            if (message.role != "user") Text("ИСКРА 🦊", color = Orange, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Text(message.content, color = Cream, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+            if (busy) item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(17.dp), color = Orange, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(9.dp))
+                    Text("Искра подбирает слова…", color = Muted, fontSize = 12.sp)
+                }
+            }
+        }
+        if (error.isNotBlank()) Text(error, color = Peach, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clickable { onClearError() })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.Bottom) {
+            OutlinedTextField(value = input, onValueChange = onInput, placeholder = { Text("Напиши Искре…") }, modifier = Modifier.weight(1f), maxLines = 5, colors = foxFieldColors())
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = onSend, enabled = input.isNotBlank() && !busy, modifier = Modifier.size(52.dp).background(Orange, CircleShape)) {
+                Icon(Icons.Default.Send, "Отправить", tint = Bg)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(bottom = 5.dp), horizontalArrangement = Arrangement.Center) {
+            TextButton(onClick = onClearHistory) { Text("Очистить историю", color = Muted, fontSize = 11.sp) }
+        }
+    }
+}
+
+private suspend fun requestIskraReply(endpoint: String, messages: List<ChatMessage>): String {
+    val normalized = endpoint.trim().removeSuffix("/")
+    val url = if (normalized.endsWith("/chat")) normalized else "$normalized/chat"
+    val payload = JSONObject().put("messages", JSONArray().apply {
+        messages.forEach { put(JSONObject().put("role", it.role).put("content", it.content)) }
+    })
+    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 15000
+        readTimeout = 45000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    }
+    try {
+        connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw IllegalStateException("Сервер ответил с ошибкой ($code). Проверь адрес и настройки сервера.")
+        val reply = JSONObject(body).optString("reply").trim()
+        if (reply.isBlank()) throw IllegalStateException("Сервер прислал пустой ответ. Попробуй ещё раз.")
+        return reply
+    } finally { connection.disconnect() }
+}
+
+private fun loadChatMessages(prefs: android.content.SharedPreferences): List<ChatMessage> = try {
+    val arr = JSONArray(prefs.getString("chatMessages", "[]"))
+    (0 until arr.length()).mapNotNull { i ->
+        arr.optJSONObject(i)?.let { ChatMessage(it.optString("role"), it.optString("content")) }
+    }.filter { it.role in listOf("user", "assistant") && it.content.isNotBlank() }
+} catch (_: Exception) { emptyList() }
 
 @Composable
 private fun NotesFox(padding: PaddingValues, tasks: List<FoxTask>, taskInput: String, onTaskInput: (String) -> Unit, onAddTask: () -> Unit, onToggle: (Int) -> Unit, onDeleteTask: (Int) -> Unit, ideas: List<String>, ideaInput: String, onIdeaInput: (String) -> Unit, onAddIdea: () -> Unit, onDeleteIdea: (Int) -> Unit) {
