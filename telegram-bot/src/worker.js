@@ -68,7 +68,7 @@ async function handleMessage(env, m) {
     await clearState(env, uid);
     return say(env, chat, "Привет! Это бот сервера <b>FIREON</b>. Здесь можно подать заявку или связаться с администрацией.", {reply_markup:menu});
   }
-  if (await isAdmin(env, uid, chat) && text.startsWith("/admin")) {
+  if (await isAdmin(env, uid, chat) && text.startsWith("/admin") && !m.message_thread_id) {
     return say(env, chat, "<b>Панель FIREON</b>", {reply_markup:kb([[{text:"🆕 Новые",callback_data:"list:new"},{text:"🔎 На рассмотрении",callback_data:"list:review"}],[{text:"✅ Принятые",callback_data:"list:approved"},{text:"❌ Отклонённые",callback_data:"list:rejected"}]])});
   }
   if (await isAdmin(env, uid, chat) && text.startsWith("/find ")) {
@@ -81,6 +81,7 @@ async function handleMessage(env, m) {
   const s = await getState(env, uid);
   if (s?.step === "admin_reply" && await isAdmin(env, uid, chat)) {
     const payload = JSON.parse(s.data || "{}");
+    if (!m.reply_to_message || Number(m.reply_to_message.message_id) !== Number(payload.promptMessageId)) return;
     const appId = Number(payload.appId);
     const app = await env.DB.prepare("SELECT user_id FROM applications WHERE id=?").bind(appId).first();
     if (!app) { await clearState(env,uid); return say(env,chat,"Заявка не найдена."); }
@@ -154,9 +155,10 @@ async function handleCallback(env, q) {
     return openApp(env,chat,id,q.message.message_thread_id);
   }
   if (action==="reply" || action==="ask") {
-    await state(env,uid,"admin_reply",JSON.stringify({appId:id,threadId:q.message.message_thread_id || null}));
     await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:action==="ask"?"Напиши уточняющий вопрос.":"Напиши сообщение игроку."});
-    return say(env,chat,`Напиши сообщение для игрока по заявке #${id} следующим сообщением.`,{...(q.message.message_thread_id ? {message_thread_id:q.message.message_thread_id} : {}),reply_markup:{force_reply:true,selective:true}});
+    const prompt = await say(env,chat,`Напиши сообщение для игрока по заявке #${id} следующим сообщением.`,{...(q.message.message_thread_id ? {message_thread_id:q.message.message_thread_id} : {}),reply_markup:{force_reply:true,selective:true}});
+    await state(env,uid,"admin_reply",JSON.stringify({appId:id,threadId:q.message.message_thread_id || null,promptMessageId:prompt.result?.message_id})); 
+    return prompt;
   }
 }
 export default {
