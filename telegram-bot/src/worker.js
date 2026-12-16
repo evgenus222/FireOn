@@ -65,7 +65,7 @@ async function handleMessage(env, m) {
   }
   if (await isAdmin(env, uid) && text.startsWith("/find ")) {
     const q = text.slice(6).trim();
-    const rows = await env.DB.prepare("SELECT id,nickname,status FROM applications WHERE nickname LIKE ? ORDER BY id DESC LIMIT 10").bind("%"+q+"%").all();
+    const rows = await env.DB.prepare("SELECT id,nickname,status FROM applications WHERE nickname LIKE ? OR username LIKE ? OR CAST(user_id AS TEXT) LIKE ? ORDER BY id DESC LIMIT 10").bind("%"+q+"%","%"+q.replace(/^@/,"")+"%","%"+q+"%").all();
     if (!rows.results.length) return say(env, chat, "Ничего не найдено.");
     for (const a of rows.results) await say(env, chat, `#${a.id} · ${esc(a.nickname)} · ${esc(a.status)}`, {reply_markup:kb([[{text:"Открыть",callback_data:`open:${a.id}`} ]])});
     return;
@@ -79,7 +79,12 @@ async function handleMessage(env, m) {
     await clearState(env,uid);
     return say(env,chat,"Сообщение отправлено игроку.");
   }
-  if (s?.step === "support" || s?.step === "support_reply") {
+  if (s?.step === "support_admin_reply" && await isAdmin(env, uid)) {
+    await say(env, Number(s.data), "💬 <b>Ответ администрации FIREON:</b>\\n\\n"+esc(text));
+    await clearState(env,uid);
+    return say(env,chat,"Ответ отправлен игроку.");
+  }
+  if (s?.step === "support") {
     const admins = (env.ADMIN_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
     const msg = `💬 <b>Вопрос игрока</b>\nОт: ${esc(m.from.first_name || "")} ${m.from.username ? "(@" + esc(m.from.username) + ")" : ""}\nID: <code>${uid}</code>\n\n${esc(text)}`;
     for (const a of admins) await say(env,a,msg,{reply_markup:kb([[{text:"Ответить",callback_data:`supportreply:${uid}`} ]])});
@@ -111,7 +116,7 @@ async function handleMessage(env, m) {
 async function handleCallback(env, q) {
   const uid=q.from.id, chat=q.message.chat.id, data=q.data || "";
   if (data.startsWith("supportreply:") && await isAdmin(env,uid)) {
-    await state(env,uid,"support_reply",data.split(":")[1]);
+    await state(env,uid,"support_admin_reply",data.split(":")[1]);
     return tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Напиши ответ следующим сообщением."});
   }
   if (!await isAdmin(env,uid)) return tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Нет доступа."});
