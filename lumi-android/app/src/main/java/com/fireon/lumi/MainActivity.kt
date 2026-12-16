@@ -283,15 +283,15 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
                     val prepared = "Привет! Продолжи со мной разговор. Я общался(ась) с Искрой — персонажем в моём приложении. Вот последние сообщения:\n\n" +
                         (transcript.ifBlank { "Пока переписки нет. Поздоровайся и предложи поговорить." }) +
                         "\n\nОтвечай естественно и дружелюбно, учитывай контекст. Не притворяйся приложением Искра."
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("Сообщение для ChatGPT", prepared))
-                    val launch = packageManager.getLaunchIntentForPackage("com.openai.chatgpt")
+                    val launch = context.packageManager.getLaunchIntentForPackage("com.openai.chatgpt")
                     try {
-                        if (launch != null) startActivity(launch)
-                        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/")))
-                        Toast.makeText(this, "Сообщение скопировано. Вставь его в ChatGPT.", Toast.LENGTH_LONG).show()
+                        if (launch != null) context.startActivity(launch)
+                        else context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/")))
+                        Toast.makeText(context, "Сообщение скопировано. Вставь его в ChatGPT.", Toast.LENGTH_LONG).show()
                     } catch (_: Exception) {
-                        Toast.makeText(this, "Сообщение скопировано. Открой ChatGPT и вставь его в чат.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, "Сообщение скопировано. Открой ChatGPT и вставь его в чат.", Toast.LENGTH_LONG).show()
                     }
                 })
                 2 -> BreaksFox(padding, breaks, breakName, { breakName = it }, breakStart, { breakStart = it }, breakEnd, { breakEnd = it }, lead, { lead = it; prefs.edit().putInt("lead", it).apply() }, ::addBreak, reminderInput, { reminderInput = it }, reminderTime, { reminderTime = it }, {
