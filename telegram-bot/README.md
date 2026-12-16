@@ -33,3 +33,6 @@ Standalone Telegram bot for server applications and support. It runs as a Cloudf
 - Keep the bot token only in Cloudflare secrets. Never put it in this repository or share it in chat.
 - Free-tier quotas and uptime limits are controlled by Cloudflare and may change.
 - This is an initial implementation; test the complete application and reply flow before announcing it to players.
+
+
+<!-- Cloudflare first-build trigger: configuration is maintained in this directory. -->
