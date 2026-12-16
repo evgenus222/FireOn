@@ -154,7 +154,7 @@ async function handleMessage(env, m) {
     await state(env,uid,"apply_nick","");
     return say(env,chat,"Начнём заявку в FIREON!\n\nНапиши свой ник в Minecraft.");
   }
-  if (text === "🌐 Сайт FIREON") return say(env, chat, '🌐 Сайт сервера FIREON: <a href="${SITE_URL}">Открыть сайт</a>');
+  if (text === "🌐 Сайт FIREON") return say(env, chat, `🌐 Сайт сервера FIREON: <a href="${SITE_URL}">Открыть сайт</a>`);
   if (text === "💬 Задать вопрос") { await getPersonTopic(env,m.from); await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
   if (await isAdmin(env,uid,chat) && text.startsWith("/close ")) {
     const closeId=Number(text.slice(7).trim());
