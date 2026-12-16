@@ -6,11 +6,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
@@ -273,6 +276,23 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
                 0 -> HomeFox(padding, tasks, mood, { mood = it; prefs.edit().putString("mood", it).apply() }, { tab = 1 }, { tab = 3 })
                 1 -> ChatFox(padding, chatMessages, chatInput, { chatInput = it }, chatBusy, chatError, { chatError = "" }, ::sendChat, {
                     chatMessages = emptyList(); persistChat(); chatError = "История переписки очищена."
+                }, {
+                    val transcript = chatMessages.takeLast(30).joinToString("\n") { m ->
+                        (if (m.role == "user") "Пользователь" else "Искра") + ": " + m.content
+                    }
+                    val prepared = "Привет! Продолжи со мной разговор. Я общался(ась) с Искрой — персонажем в моём приложении. Вот последние сообщения:\n\n" +
+                        (transcript.ifBlank { "Пока переписки нет. Поздоровайся и предложи поговорить." }) +
+                        "\n\nОтвечай естественно и дружелюбно, учитывай контекст. Не притворяйся приложением Искра."
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Сообщение для ChatGPT", prepared))
+                    val launch = packageManager.getLaunchIntentForPackage("com.openai.chatgpt")
+                    try {
+                        if (launch != null) startActivity(launch)
+                        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/")))
+                        Toast.makeText(this, "Сообщение скопировано. Вставь его в ChatGPT.", Toast.LENGTH_LONG).show()
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "Сообщение скопировано. Открой ChatGPT и вставь его в чат.", Toast.LENGTH_LONG).show()
+                    }
                 })
                 2 -> BreaksFox(padding, breaks, breakName, { breakName = it }, breakStart, { breakStart = it }, breakEnd, { breakEnd = it }, lead, { lead = it; prefs.edit().putInt("lead", it).apply() }, ::addBreak, reminderInput, { reminderInput = it }, reminderTime, { reminderTime = it }, {
                     val at = timeToday(reminderTime)
@@ -471,7 +491,7 @@ private fun ChatFox(
     padding: PaddingValues, messages: List<ChatMessage>,
     input: String, onInput: (String) -> Unit,
     busy: Boolean, error: String, onClearError: () -> Unit,
-    onSend: () -> Unit, onClearHistory: () -> Unit
+    onSend: () -> Unit, onClearHistory: () -> Unit, onOpenChatGPT: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(padding)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -479,8 +499,15 @@ private fun ChatFox(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Поговорим?", color = Cream, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Работаю прямо на устройстве · без интернета", color = Sage, fontSize = 11.sp)
+                Text("Локально · ответы без интернета", color = Sage, fontSize = 11.sp)
             }
+        }
+        OutlinedButton(
+            onClick = onOpenChatGPT,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Peach)
+        ) {
+            Text("Продолжить разговор в ChatGPT ↗", fontSize = 13.sp)
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (messages.isEmpty()) item {
@@ -553,31 +580,6 @@ private fun makeOfflineIskraReply(message: String, history: List<ChatMessage>): 
             "Хм, я об этом задумалась. Пока мой офлайн-мозг умеет отвечать по простым темам, но я могу поддержать разговор. " +
                 if (previousUser != null) "Ты до этого говорил(а): «${previousUser.take(70)}». Это связано с тем, что ты написал(а) сейчас?" else "Что в этой мысли для тебя самое важное?"
     }
-}
-
-private suspend fun requestIskraReply(endpoint: String, messages: List<ChatMessage>): String {
-    val normalized = endpoint.trim().removeSuffix("/")
-    val url = if (normalized.endsWith("/chat")) normalized else "$normalized/chat"
-    val payload = JSONObject().put("messages", JSONArray().apply {
-        messages.forEach { put(JSONObject().put("role", it.role).put("content", it.content)) }
-    })
-    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"
-        connectTimeout = 15000
-        readTimeout = 45000
-        doOutput = true
-        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-    }
-    try {
-        connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) throw IllegalStateException("Сервер ответил с ошибкой ($code). Проверь адрес и настройки сервера.")
-        val reply = JSONObject(body).optString("reply").trim()
-        if (reply.isBlank()) throw IllegalStateException("Сервер прислал пустой ответ. Попробуй ещё раз.")
-        return reply
-    } finally { connection.disconnect() }
 }
 
 private fun loadChatMessages(prefs: android.content.SharedPreferences): List<ChatMessage> = try {
