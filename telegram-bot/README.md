@@ -23,7 +23,7 @@ Standalone Telegram bot for server applications and support. It runs as a Cloudf
 6. Send `/id` to @Fire0n_bot to learn your numeric Telegram ID. Add it to `ADMIN_IDS`, then redeploy.
 7. Set Telegram webhook (replace placeholders):
    ```bash
-   curl -X POST "https://api.telegram.org/bot< BOT_TOKEN >/setWebhook" \
+   curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
      -d "url=<WORKER_URL>" \
      -d "secret_token=<WEBHOOK_SECRET>"
    ```
