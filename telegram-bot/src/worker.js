@@ -141,7 +141,13 @@ async function handleMessage(env, m) {
     return say(env,chat,"Сообщение отправлено игроку.",payload.threadId ? {message_thread_id:payload.threadId} : {});
   }
   if (s?.step === "support_admin_reply" && await isAdmin(env, uid, chat)) {
-    await say(env, Number(s.data), "💬 <b>Ответ администрации FIREON:</b>\n\n"+esc(text));
+    const target = Number(s.data);
+    if (hasMedia(m)) {
+      const copied = await forwardMedia(env,m,target);
+      if (!copied.ok) return say(env,chat,"Не удалось отправить вложение игроку: "+esc(copied.description || "ошибка Telegram"));
+    } else {
+      await say(env,target,"💬 <b>Ответ администрации FIREON:</b>\n\n"+esc(text));
+    }
     await clearState(env,uid);
     return say(env,chat,"Ответ отправлен игроку.");
   }
