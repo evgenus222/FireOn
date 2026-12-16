@@ -138,7 +138,7 @@ async function handleMessage(env, m) {
     await state(env,uid,"apply_nick","");
     return say(env,chat,"Начнём заявку в FIREON!\n\nНапиши свой ник в Minecraft.");
   }
-  if (text === "💬 Задать вопрос") { await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
+  if (text === "💬 Задать вопрос") { await getPersonTopic(env,m.from); await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
   const s = await getState(env, uid);
   if (s?.step === "admin_reply" && await isAdmin(env, uid, chat)) {
     const payload = JSON.parse(s.data || "{}");
