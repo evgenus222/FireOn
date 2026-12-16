@@ -1,8 +1,19 @@
 package com.fireon.lumi
 
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,189 +21,447 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.Mood
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.content.Context
 import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import kotlinx.coroutines.delay
 
-private val Night = Color(0xFF101018)
-private val Panel = Color(0xFF1B1B28)
-private val Panel2 = Color(0xFF242438)
-private val Violet = Color(0xFF9B8CFF)
-private val Mint = Color(0xFF8EE6C3)
-private val Muted = Color(0xFFA5A4B8)
-private val Ink = Color(0xFFF4F1FF)
+private val Bg = Color(0xFF11100F)
+private val Surface1 = Color(0xFF201B19)
+private val Surface2 = Color(0xFF2B2421)
+private val Orange = Color(0xFFFF9A55)
+private val Peach = Color(0xFFFFC49A)
+private val Cream = Color(0xFFFFF1E5)
+private val Sage = Color(0xFFB7D8B5)
+private val Muted = Color(0xFFB5A69D)
+private const val CHANNEL_ID = "lisyonok_reminders"
+private const val PREFS = "lisyonok"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { LumiApp(getSharedPreferences("lumi", Context.MODE_PRIVATE)) }
+        createChannel(this)
+        setContent { FoxApp(getSharedPreferences(PREFS, Context.MODE_PRIVATE)) }
     }
 }
 
-private data class LumiTask(val title: String, val done: Boolean = false)
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        createChannel(context)
+        val title = intent.getStringExtra("title") ?: "Лисёнок напоминает"
+        val body = intent.getStringExtra("body") ?: "Пора!"
+        val notification = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title).setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setAutoCancel(true).build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title).setContentText(body).setAutoCancel(true).build()
+        }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(intent.getIntExtra("notificationId", 1), notification)
+    }
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val arr = try { JSONArray(prefs.getString("alarms", "[]")) } catch (_: Exception) { JSONArray() }
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val at = item.optLong("at")
+            if (at > System.currentTimeMillis()) scheduleAlarm(context, at, item.optString("title"), item.optString("body"), item.optInt("id"))
+        }
+    }
+}
+
+private fun createChannel(context: Context) {
+    if (Build.VERSION.SDK_INT >= 26) {
+        val channel = NotificationChannel(CHANNEL_ID, "Напоминания Лисёнка", NotificationManager.IMPORTANCE_HIGH)
+        channel.description = "Перерывы, планы и мягкие напоминания"
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
+    }
+}
+
+private fun scheduleAlarm(context: Context, at: Long, title: String, body: String, id: Int) {
+    val intent = Intent(context, ReminderReceiver::class.java).apply {
+        data = Uri.parse("foxapp://reminder/$id")
+        putExtra("title", title); putExtra("body", body); putExtra("notificationId", id)
+    }
+    val pending = PendingIntent.getBroadcast(context, id, intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+}
+
+private fun saveAlarm(context: Context, at: Long, title: String, body: String, id: Int) {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val arr = try { JSONArray(prefs.getString("alarms", "[]")) } catch (_: Exception) { JSONArray() }
+    val kept = JSONArray()
+    for (i in 0 until arr.length()) {
+        val old = arr.optJSONObject(i) ?: continue
+        if (old.optInt("id") != id && old.optLong("at") > System.currentTimeMillis()) kept.put(old)
+    }
+    kept.put(JSONObject().put("at", at).put("title", title).put("body", body).put("id", id))
+    prefs.edit().putString("alarms", kept.toString()).apply()
+    scheduleAlarm(context, at, title, body, id)
+}
+
+private fun timeToday(value: String): LocalDateTime? = try {
+    val time = LocalTime.parse(value.trim())
+    var result = LocalDate.now().atTime(time)
+    if (result.isBefore(LocalDateTime.now().plusMinutes(1))) result = result.plusDays(1)
+    result
+} catch (_: Exception) { null }
+
+private data class FoxTask(val title: String, val done: Boolean = false)
+private data class BreakPlan(val name: String, val start: String, val end: String)
 
 @Composable
-private fun LumiApp(prefs: android.content.SharedPreferences) {
-    var tab by remember { mutableStateOf(0) }
-    var tasks by remember {
-        mutableStateOf(loadTasks(prefs))
-    }
-    var ideas by remember {
-        mutableStateOf(loadIdeas(prefs))
-    }
+private fun FoxApp(prefs: android.content.SharedPreferences) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var tab by remember { mutableIntStateOf(0) }
+    var tasks by remember { mutableStateOf(loadTasks(prefs)) }
+    var ideas by remember { mutableStateOf(loadStrings(prefs, "ideas")) }
     var mood by remember { mutableStateOf(prefs.getString("mood", "") ?: "") }
     var taskInput by remember { mutableStateOf("") }
     var ideaInput by remember { mutableStateOf("") }
-    var win by remember { mutableStateOf(prefs.getString("win", "") ?: "") }
-    var winInput by remember { mutableStateOf("") }
+    var reminderInput by remember { mutableStateOf("") }
+    var reminderTime by remember { mutableStateOf("18:00") }
+    var breakName by remember { mutableStateOf("Перерыв") }
+    var breakStart by remember { mutableStateOf("13:00") }
+    var breakEnd by remember { mutableStateOf("13:15") }
+    var lead by remember { mutableIntStateOf(prefs.getInt("lead", 2)) }
+    var breaks by remember { mutableStateOf(loadBreaks(prefs)) }
+    var focusMinutes by remember { mutableIntStateOf(15) }
+    var focusEnd by remember { mutableLongStateOf(prefs.getLong("focusEnd", 0L)) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var toast by remember { mutableStateOf("") }
 
-    fun saveTasks() {
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+
+    fun persistTasks() {
         val arr = JSONArray()
-        tasks.forEach { arr.put(org.json.JSONObject().put("title", it.title).put("done", it.done)) }
+        tasks.forEach { arr.put(JSONObject().put("title", it.title).put("done", it.done)) }
         prefs.edit().putString("tasks", arr.toString()).apply()
     }
-    fun saveIdeas() {
+    fun persistBreaks() {
         val arr = JSONArray()
-        ideas.forEach { arr.put(it) }
-        prefs.edit().putString("ideas", arr.toString()).apply()
+        breaks.forEach { arr.put(JSONObject().put("name", it.name).put("start", it.start).put("end", it.end)) }
+        prefs.edit().putString("breaks", arr.toString()).apply()
+    }
+    fun addReminder(at: LocalDateTime, message: String) {
+        val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+        saveAlarm(context, at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+            "Эй, это Лисёнок 🦊", message.ifBlank { "Ты просил(а) напомнить. Самое время!" }, id)
+        toast = "Записал! Напомню в ${at.toLocalTime()}."
+    }
+    fun addBreak() {
+        val start = timeToday(breakStart)
+        val endRaw = try { LocalDate.now().atTime(LocalTime.parse(breakEnd.trim())) } catch (_: Exception) { null }
+        if (start == null || endRaw == null) { toast = "Введи время в формате ЧЧ:ММ"; return }
+        var end = endRaw
+        if (!end.isAfter(start)) end = end.plusDays(1)
+        val item = BreakPlan(breakName.ifBlank { "Перерыв" }, start.toLocalTime().toString().take(5), end.toLocalTime().toString().take(5))
+        breaks = breaks + item
+        persistBreaks()
+        val base = start.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val endMillis = end.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val startId = (System.currentTimeMillis() % 100000000).toInt()
+        if (base - lead * 60000L > System.currentTimeMillis())
+            saveAlarm(context, base - lead * 60000L, "Скоро передышка 🌿", "${item.name} начнётся через ${lead} мин.", startId)
+        saveAlarm(context, base, "Перерыв начался ☀️", "Можно отвлечься и немного восстановиться.", startId + 1)
+        saveAlarm(context, endMillis, "Перерыв закончился", "Когда будешь готов(а), можно возвращаться.", startId + 2)
+        toast = "Перерыв добавлен. Я напомню о начале и конце."
     }
 
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            background = Night, surface = Panel, primary = Violet,
-            secondary = Mint, onBackground = Ink, onSurface = Ink,
-            onPrimary = Night
-        )
-    ) {
+    MaterialTheme(colorScheme = darkColorScheme(
+        background = Bg, surface = Surface1, primary = Orange, secondary = Sage,
+        onBackground = Cream, onSurface = Cream, onPrimary = Bg
+    )) {
         Scaffold(
-            containerColor = Night,
+            containerColor = Bg,
             bottomBar = {
-                NavigationBar(containerColor = Panel) {
-                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 },
-                        icon = { Icon(Icons.Default.Mood, null) }, label = { Text("Главная") })
-                    NavigationBarItem(selected = tab == 1, onClick = { tab = 1 },
-                        icon = { Icon(Icons.Default.Check, null) }, label = { Text("Дела") })
-                    NavigationBarItem(selected = tab == 2, onClick = { tab = 2 },
-                        icon = { Icon(Icons.Default.Lightbulb, null) }, label = { Text("Идеи") })
+                NavigationBar(containerColor = Surface1, contentColor = Muted) {
+                    listOf("Домой", "Фокус", "Перерывы", "Записки").forEachIndexed { index, label ->
+                        NavigationBarItem(
+                            selected = tab == index, onClick = { tab = index },
+                            icon = { Icon(when(index) { 0 -> Icons.Default.Lightbulb; 1 -> Icons.Default.Timer; 2 -> Icons.Default.Schedule; else -> Icons.Default.Check }, null) },
+                            label = { Text(label, fontSize = 10.sp) },
+                            colors = NavigationBarItemDefaults.colors(selectedIconColor = Orange, selectedTextColor = Peach, indicatorColor = Surface2, unselectedIconColor = Muted, unselectedTextColor = Muted)
+                        )
+                    }
                 }
-            }
+            },
+            snackbarHost = { SnackbarHost(hostState = remember { SnackbarHostState() }) }
         ) { padding ->
             when (tab) {
-                0 -> HomeScreen(
-                    padding, tasks, mood, win, winInput,
-                    onMood = { mood = it; prefs.edit().putString("mood", it).apply() },
-                    onWinInput = { winInput = it },
-                    onSaveWin = { if (winInput.isNotBlank()) { win = winInput.trim(); prefs.edit().putString("win", win).apply(); winInput = "" } },
-                    onGoTasks = { tab = 1 }
-                )
-                1 -> TasksScreen(padding, tasks, taskInput, { taskInput = it }, {
-                    if (taskInput.isNotBlank()) { tasks = tasks + LumiTask(taskInput.trim()); taskInput = ""; saveTasks() }
-                }, { index ->
-                    tasks = tasks.mapIndexed { i, t -> if (i == index) t.copy(done = !t.done) else t }
-                    saveTasks()
-                }, { index -> tasks = tasks.filterIndexed { i, _ -> i != index }; saveTasks() })
-                else -> IdeasScreen(padding, ideas, ideaInput, { ideaInput = it }, {
-                    if (ideaInput.isNotBlank()) { ideas = listOf(ideaInput.trim()) + ideas; ideaInput = ""; saveIdeas() }
-                }, { index -> ideas = ideas.filterIndexed { i, _ -> i != index }; saveIdeas() })
+                0 -> HomeFox(padding, tasks, mood, { mood = it; prefs.edit().putString("mood", it).apply() }, { tab = 1 }, { tab = 2 })
+                1 -> FocusFox(padding, focusMinutes, { focusMinutes = it }, focusEnd, now, {
+                    val end = System.currentTimeMillis() + focusMinutes * 60000L
+                    focusEnd = end; prefs.edit().putLong("focusEnd", end).apply()
+                    saveAlarm(context, end, "Фокус завершён ✨", "Ты уделил(а) время важному. Сделай паузу, если хочется.", 70123)
+                    toast = "Тихий спринт начался на $focusMinutes минут."
+                }, {
+                    focusEnd = 0L; prefs.edit().putLong("focusEnd", 0L).apply(); toast = "Спринт остановлен. Никаких штрафов."
+                }, tasks.filter { !it.done }.take(1).firstOrNull()?.title ?: "Выбери одно небольшое дело")
+                2 -> BreaksFox(padding, breaks, breakName, { breakName = it }, breakStart, { breakStart = it }, breakEnd, { breakEnd = it }, lead, { lead = it; prefs.edit().putInt("lead", it).apply() }, ::addBreak, reminderInput, { reminderInput = it }, reminderTime, { reminderTime = it }, {
+                    val at = timeToday(reminderTime)
+                    if (at == null) toast = "Введи время как 18:30" else addReminder(at, reminderInput)
+                }, { minutes -> addReminder(LocalDateTime.now().plusMinutes(minutes), reminderInput) })
+                else -> NotesFox(padding, tasks, taskInput, { taskInput = it }, {
+                    if (taskInput.isNotBlank()) { tasks = tasks + FoxTask(taskInput.trim()); taskInput = ""; persistTasks() }
+                }, { i -> tasks = tasks.mapIndexed { index, task -> if (index == i) task.copy(done = !task.done) else task }; persistTasks() },
+                    { i -> tasks = tasks.filterIndexed { index, _ -> index != i }; persistTasks() },
+                    ideas, ideaInput, { ideaInput = it }, {
+                        if (ideaInput.isNotBlank()) { ideas = listOf(ideaInput.trim()) + ideas; ideaInput = ""; prefs.edit().putString("ideas", JSONArray(ideas).toString()).apply() }
+                    }, { i -> ideas = ideas.filterIndexed { index, _ -> index != i }; prefs.edit().putString("ideas", JSONArray(ideas).toString()).apply() })
             }
         }
+        if (toast.isNotBlank()) AlertDialog(
+            onDismissRequest = { toast = "" }, confirmButton = { TextButton(onClick = { toast = "" }) { Text("Понятно", color = Orange) } },
+            text = { Text(toast, color = Cream) }, containerColor = Surface1
+        )
     }
 }
 
 @Composable
-private fun HomeScreen(
-    padding: PaddingValues, tasks: List<LumiTask>, mood: String, win: String, winInput: String,
-    onMood: (String) -> Unit, onWinInput: (String) -> Unit, onSaveWin: () -> Unit, onGoTasks: () -> Unit
-) {
-    val completed = tasks.count { it.done }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 28.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
+private fun HomeFox(padding: PaddingValues, tasks: List<FoxTask>, mood: String, onMood: (String) -> Unit, onFocus: () -> Unit, onNotes: () -> Unit) {
+    val done = tasks.count { it.done }
+    LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(22.dp), verticalArrangement = Arrangement.spacedBy(17.dp)) {
         item {
-            Text("L U M I", color = Violet, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-            Spacer(Modifier.height(12.dp))
-            Text("Привет! ✦", color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            Text("Не обязательно успеть всё. Достаточно одного маленького шага.", color = Muted, fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("ЛИСЁНОК", color = Orange, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Твой тихий уголок.", color = Cream, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                    Text("Не нужно справляться со всем сразу.", color = Muted, fontSize = 13.sp)
+                }
+                FoxBuddy(94)
+            }
         }
         item {
-            Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("ТВОЙ ДЕНЬ", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
+            Surface(color = Surface1, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FoxBuddy(68)
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text("Искра рядом", color = Peach, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Привет! Давай выберем только один следующий шаг. Остальное подождёт.", color = Muted, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+        item {
+            Surface(color = Surface2, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("ТВОЙ РИТМ СЕГОДНЯ", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
                     Row(verticalAlignment = Alignment.Bottom) {
-                        Text("$completed", color = Mint, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                        Text(" / ${tasks.size} дел выполнено", color = Muted, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp))
+                        Text("$done", color = Sage, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                        Text(" / ${tasks.size} дел", color = Muted, modifier = Modifier.padding(start = 7.dp, bottom = 6.dp))
                         Spacer(Modifier.weight(1f))
-                        Text("✦", color = Violet, fontSize = 25.sp)
+                        Text("маленькие шаги считаются", color = Peach, fontSize = 10.sp)
                     }
-                    LinearProgressIndicator(
-                        progress = { if (tasks.isEmpty()) 0f else completed.toFloat() / tasks.size },
-                        modifier = Modifier.fillMaxWidth().height(7.dp),
-                        color = Mint, trackColor = Panel2
-                    )
-                    Text("Даже маленький прогресс — это прогресс.", color = Muted, fontSize = 12.sp)
+                    LinearProgressIndicator(progress = { if (tasks.isEmpty()) 0f else done.toFloat() / tasks.size }, modifier = Modifier.fillMaxWidth().height(6.dp), color = Sage, trackColor = Surface1)
                 }
             }
         }
         item {
-            SectionTitle("Как ты сегодня?")
+            Text("Как ты сейчас?", color = Cream, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("😊" to "Хорошо", "😐" to "Нормально", "😴" to "Устал", "🌧️" to "Тяжело").forEach { (emoji, label) ->
-                    val selected = mood == label
-                    Surface(
-                        color = if (selected) Violet.copy(alpha = .22f) else Panel,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.weight(1f).clickable { onMood(label) }
-                    ) {
-                        Column(Modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(emoji, fontSize = 21.sp)
-                            Text(label, color = if (selected) Ink else Muted, fontSize = 10.sp)
+                listOf("🌞" to "Хорошо", "☁️" to "Так себе", "🌧️" to "Тяжело", "🪫" to "Нет сил").forEach { (emoji, label) ->
+                    Surface(color = if (mood == label) Orange.copy(alpha = .18f) else Surface1, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).clickable { onMood(label) }) {
+                        Column(Modifier.padding(vertical = 11.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(emoji, fontSize = 20.sp); Text(label, color = Muted, fontSize = 9.sp)
                         }
                     }
                 }
             }
         }
         item {
-            SectionTitle("Маленькая победа дня")
-            Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (win.isBlank()) "Что хорошего у тебя сегодня получилось?" else "Сегодня получилось:", color = Muted, fontSize = 13.sp)
-                    if (win.isNotBlank()) Text(win, color = Mint, fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(
-                        value = winInput, onValueChange = onWinInput,
-                        placeholder = { Text("Даже что-то совсем небольшое…", color = Muted) },
-                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors()
-                    )
-                    Button(onClick = onSaveWin, enabled = winInput.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = Violet), modifier = Modifier.align(Alignment.End)) {
-                        Text("Сохранить")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionTile("10 минут", "Начать мягко", "⏳", Modifier.weight(1f), onFocus)
+                ActionTile("Выгрузить мысли", "Записать всё", "✍️", Modifier.weight(1f), onNotes)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoxBuddy(size: Int) {
+    Canvas(Modifier.size(size.dp)) {
+        val s = this.size.minDimension
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f + s * .06f
+        val r = s * .36f
+        val ear = Path().apply {
+            moveTo(cx - r * .78f, cy - r * .38f); lineTo(cx - r * .95f, cy - r * 1.55f); lineTo(cx - r * .12f, cy - r * .88f); close()
+            moveTo(cx + r * .78f, cy - r * .38f); lineTo(cx + r * .95f, cy - r * 1.55f); lineTo(cx + r * .12f, cy - r * .88f); close()
+        }
+        drawPath(ear, Orange)
+        drawCircle(Orange, r, Offset(cx, cy))
+        drawCircle(Peach, r * .68f, Offset(cx, cy + r * .35f))
+        drawCircle(Bg, r * .085f, Offset(cx - r * .35f, cy - r * .05f))
+        drawCircle(Bg, r * .085f, Offset(cx + r * .35f, cy - r * .05f))
+        drawCircle(Color.White, r * .025f, Offset(cx - r * .37f, cy - r * .08f))
+        drawCircle(Color.White, r * .025f, Offset(cx + r * .33f, cy - r * .08f))
+        val nose = Path().apply { moveTo(cx, cy + r * .22f); lineTo(cx - r * .12f, cy + r * .12f); lineTo(cx + r * .12f, cy + r * .12f); close() }
+        drawPath(nose, Bg)
+        drawArc(Bg, 15f, 150f, false, Offset(cx - r * .16f, cy + r * .23f), Size(r * .32f, r * .2f), style = Stroke(width = s * .018f))
+        drawCircle(Peach.copy(alpha = .65f), r * .12f, Offset(cx - r * .52f, cy + r * .27f))
+        drawCircle(Peach.copy(alpha = .65f), r * .12f, Offset(cx + r * .52f, cy + r * .27f))
+    }
+}
+
+@Composable
+private fun FocusFox(padding: PaddingValues, minutes: Int, onMinutes: (Int) -> Unit, end: Long, now: Long, onStart: () -> Unit, onStop: () -> Unit, nextTask: String) {
+    val active = end > now
+    val remaining = if (active) ((end - now + 999) / 1000).toInt() else 0
+    Column(Modifier.fillMaxSize().padding(padding).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(17.dp)) {
+        Text("МЯГКИЙ ФОКУС", color = Orange, fontSize = 11.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
+        Text(if (active) "Ты уже в процессе." else "Один шаг за раз.", color = Cream, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        FoxBuddy(112)
+        Surface(color = Surface1, shape = RoundedCornerShape(26.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (active) "ОСТАЛОСЬ" else "ЧТО БУДЕМ ДЕЛАТЬ?", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
+                if (active) Text(String.format("%02d:%02d", remaining / 60, remaining % 60), color = Peach, fontSize = 48.sp, fontWeight = FontWeight.Bold)
+                else {
+                    Text(nextTask, color = Cream, fontSize = 16.sp)
+                    Spacer(Modifier.height(15.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(5, 10, 15, 25).forEach { m ->
+                            FilterChip(selected = minutes == m, onClick = { onMinutes(m) }, label = { Text("$m мин") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Orange, selectedLabelColor = Bg))
+                        }
                     }
+                }
+                Spacer(Modifier.height(14.dp))
+                Button(onClick = if (active) onStop else onStart, colors = ButtonDefaults.buttonColors(containerColor = if (active) Surface2 else Orange, contentColor = if (active) Cream else Bg), modifier = Modifier.fillMaxWidth()) {
+                    Text(if (active) "Остановить без штрафа" else "Начать спринт")
+                }
+            }
+        }
+        Text("Можно отвлечься, передумать или остановиться. Здесь нет штрафов и серий, которые нужно беречь.", color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun BreaksFox(padding: PaddingValues, breaks: List<BreakPlan>, name: String, onName: (String) -> Unit, start: String, onStartTime: (String) -> Unit, end: String, onEndTime: (String) -> Unit, lead: Int, onLead: (Int) -> Unit, onAddBreak: () -> Unit, reminder: String, onReminder: (String) -> Unit, reminderTime: String, onReminderTime: (String) -> Unit, onAddReminder: () -> Unit, onQuick: (Int) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Text("ПЕРЕДЫШКИ И НАПОМИНАНИЯ", color = Orange, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+            Text("Я помогу не забыть.", color = Cream, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("Мягкие сигналы, чтобы вовремя переключиться и вернуться.", color = Muted, fontSize = 13.sp)
+        }
+        item {
+            FormCard("Запланировать перерыв", "Лисёнок напомнит перед началом, в начале и в конце.") {
+                OutlinedTextField(value = name, onValueChange = onName, label = { Text("Название") }, modifier = Modifier.fillMaxWidth(), colors = foxFieldColors())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = start, onValueChange = onStartTime, label = { Text("Начало") }, placeholder = { Text("13:00") }, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii), colors = foxFieldColors())
+                    OutlinedTextField(value = end, onValueChange = onEndTime, label = { Text("Конец") }, placeholder = { Text("13:15") }, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii), colors = foxFieldColors())
+                }
+                Text("Предупредить заранее", color = Muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 2, 5, 10).forEach { m -> FilterChip(selected = lead == m, onClick = { onLead(m) }, label = { Text(if (m == 0) "Без" else "$m мин") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Orange, selectedLabelColor = Bg)) }
+                }
+                Button(onClick = onAddBreak, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Bg)) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Добавить перерыв") }
+            }
+        }
+        item {
+            FormCard("Напомнить о чём-то", "Можно поставить напоминание на время или через несколько минут.") {
+                OutlinedTextField(value = reminder, onValueChange = onReminder, label = { Text("Что напомнить?") }, modifier = Modifier.fillMaxWidth(), colors = foxFieldColors())
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = reminderTime, onValueChange = onReminderTime, label = { Text("Время ЧЧ:ММ") }, modifier = Modifier.weight(1f), colors = foxFieldColors())
+                    Button(onClick = onAddReminder, colors = ButtonDefaults.buttonColors(containerColor = Sage, contentColor = Bg)) { Text("Поставить") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf(5, 10, 15, 30, 60).forEach { m -> SuggestionChip(onClick = { onQuick(m) }, label = { Text("+$m мин") }, colors = SuggestionChipDefaults.suggestionChipColors(labelColor = Peach)) }
+                }
+            }
+        }
+        item { Text("ТВОИ ПЕРЕРЫВЫ", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp) }
+        if (breaks.isEmpty()) item { Text("Пока ничего не запланировано. Можно добавить обед или короткую передышку выше.", color = Muted, fontSize = 13.sp) }
+        itemsIndexed(breaks) { _, item ->
+            Surface(color = Surface1, shape = RoundedCornerShape(17.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Schedule, null, tint = Orange)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(item.name, color = Cream, fontWeight = FontWeight.SemiBold)
+                        Text("${item.start} — ${item.end}", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        item { Text("Если уведомления запрещены в настройках Android, напоминания могут не появляться. Разреши уведомления для приложения.", color = Muted, fontSize = 11.sp) }
+    }
+}
+
+@Composable
+private fun NotesFox(padding: PaddingValues, tasks: List<FoxTask>, taskInput: String, onTaskInput: (String) -> Unit, onAddTask: () -> Unit, onToggle: (Int) -> Unit, onDeleteTask: (Int) -> Unit, ideas: List<String>, ideaInput: String, onIdeaInput: (String) -> Unit, onAddIdea: () -> Unit, onDeleteIdea: (Int) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Text("МЫСЛИ И ДЕЛА", color = Orange, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+            Text("Выгрузи из головы.", color = Cream, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("Не нужно держать всё в памяти. Запиши — и отпусти.", color = Muted, fontSize = 13.sp)
+        }
+        item {
+            FormCard("Следующий маленький шаг", "Не огромный список. Просто то, что можно сделать дальше.") {
+                OutlinedTextField(value = taskInput, onValueChange = onTaskInput, placeholder = { Text("Например: открыть документ") }, modifier = Modifier.fillMaxWidth(), colors = foxFieldColors())
+                Button(onClick = onAddTask, enabled = taskInput.isNotBlank(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Bg)) { Text("Добавить дело") }
+            }
+        }
+        itemsIndexed(tasks) { index, task ->
+            Surface(color = Surface1, shape = RoundedCornerShape(15.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = task.done, onCheckedChange = { onToggle(index) }, colors = CheckboxDefaults.colors(checkedColor = Sage))
+                    Text(task.title, color = if (task.done) Muted else Cream, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                    IconButton(onClick = { onDeleteTask(index) }) { Icon(Icons.Default.Close, "Удалить", tint = Muted) }
                 }
             }
         }
         item {
-            Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().clickable { onGoTasks() }) {
-                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Твои дела", color = Ink, fontWeight = FontWeight.SemiBold)
-                        Text("Без гонки и чувства вины", color = Muted, fontSize = 12.sp)
-                    }
-                    Text("Открыть  →", color = Violet, fontSize = 13.sp)
+            FormCard("Ловушка для идей", "Любая внезапная мысль может подождать здесь.") {
+                OutlinedTextField(value = ideaInput, onValueChange = onIdeaInput, placeholder = { Text("Идея, заметка, внезапное «а что если…»") }, modifier = Modifier.fillMaxWidth(), colors = foxFieldColors())
+                Button(onClick = onAddIdea, enabled = ideaInput.isNotBlank(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Surface2, contentColor = Peach)) { Icon(Icons.Default.Add, null); Text("Сохранить идею") }
+            }
+        }
+        itemsIndexed(ideas) { index, idea ->
+            Surface(color = Surface1, shape = RoundedCornerShape(15.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Lightbulb, null, tint = Orange)
+                    Spacer(Modifier.width(10.dp))
+                    Text(idea, color = Cream, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                    IconButton(onClick = { onDeleteIdea(index) }) { Icon(Icons.Default.Close, "Удалить", tint = Muted) }
                 }
             }
         }
@@ -200,100 +469,46 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun TasksScreen(
-    padding: PaddingValues, tasks: List<LumiTask>, input: String, onInput: (String) -> Unit,
-    onAdd: () -> Unit, onToggle: (Int) -> Unit, onDelete: (Int) -> Unit
-) {
-    Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp).padding(top = 28.dp)) {
-        Text("Твои дела", color = Ink, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-        Text("Выбирай главное. Остальное подождёт.", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = input, onValueChange = onInput, placeholder = { Text("Добавить дело…", color = Muted) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp), colors = fieldColors(), singleLine = true)
-            Spacer(Modifier.width(8.dp))
-            FilledIconButton(onClick = onAdd, enabled = input.isNotBlank(), colors = IconButtonDefaults.filledIconButtonColors(containerColor = Violet)) { Icon(Icons.Default.Add, "Добавить", tint = Night) }
-        }
-        Spacer(Modifier.height(18.dp))
-        if (tasks.isEmpty()) {
-            EmptyState("Пока здесь тихо", "Добавь одно небольшое дело — или оставь день свободным.")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
-                itemsIndexed(tasks) { index, task ->
-                    Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = task.done, onCheckedChange = { onToggle(index) }, colors = CheckboxDefaults.colors(checkedColor = Mint, uncheckedColor = Muted))
-                            Text(task.title, color = if (task.done) Muted else Ink, modifier = Modifier.weight(1f), fontSize = 14.sp)
-                            IconButton(onClick = { onDelete(index) }) { Icon(Icons.Default.Close, "Удалить", tint = Muted) }
-                        }
-                    }
-                }
-            }
+private fun FormCard(title: String, subtitle: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = Surface1, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, color = Cream, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(subtitle, color = Muted, fontSize = 12.sp)
+            content()
         }
     }
 }
 
 @Composable
-private fun IdeasScreen(
-    padding: PaddingValues, ideas: List<String>, input: String, onInput: (String) -> Unit,
-    onAdd: () -> Unit, onDelete: (Int) -> Unit
-) {
-    Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp).padding(top = 28.dp)) {
-        Text("Коробка идей", color = Ink, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-        Text("Записывай всё, что не хочется потерять.", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(18.dp))
-        OutlinedTextField(value = input, onValueChange = onInput, placeholder = { Text("Внезапная идея…", color = Muted) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = fieldColors())
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = onAdd, enabled = input.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = Violet), modifier = Modifier.align(Alignment.End)) {
-            Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Сохранить идею")
-        }
-        Spacer(Modifier.height(12.dp))
-        if (ideas.isEmpty()) EmptyState("Пока ни одной идеи", "Это место для будущих проектов, внезапных мыслей и маленьких мечтаний.")
-        else LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
-            itemsIndexed(ideas) { index, idea ->
-                Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Star, null, tint = Violet)
-                        Spacer(Modifier.width(10.dp))
-                        Text(idea, color = Ink, modifier = Modifier.weight(1f), fontSize = 14.sp)
-                        IconButton(onClick = { onDelete(index) }) { Icon(Icons.Default.Close, "Удалить", tint = Muted) }
-                    }
-                }
-            }
+private fun ActionTile(title: String, sub: String, emoji: String, modifier: Modifier, onClick: () -> Unit) {
+    Surface(color = Surface1, shape = RoundedCornerShape(18.dp), modifier = modifier.clickable(onClick = onClick)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(emoji, fontSize = 23.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(title, color = Cream, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text(sub, color = Muted, fontSize = 11.sp)
         }
     }
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(text, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-}
-
-@Composable
-private fun EmptyState(title: String, subtitle: String) {
-    Column(Modifier.fillMaxWidth().padding(top = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("✦", color = Violet, fontSize = 32.sp)
-        Spacer(Modifier.height(8.dp))
-        Text(title, color = Ink, fontWeight = FontWeight.SemiBold)
-        Text(subtitle, color = Muted, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Violet, unfocusedBorderColor = Panel2,
-    focusedTextColor = Ink, unfocusedTextColor = Ink,
-    cursorColor = Violet, focusedLabelColor = Violet
+private fun foxFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = Orange, unfocusedBorderColor = Surface2,
+    focusedTextColor = Cream, unfocusedTextColor = Cream,
+    cursorColor = Orange, focusedLabelColor = Orange
 )
 
-private fun loadTasks(prefs: android.content.SharedPreferences): List<LumiTask> = try {
+private fun loadTasks(prefs: android.content.SharedPreferences): List<FoxTask> = try {
     val arr = JSONArray(prefs.getString("tasks", "[]"))
-    (0 until arr.length()).map { i ->
-        val item = arr.getJSONObject(i)
-        LumiTask(item.optString("title"), item.optBoolean("done"))
-    }
+    (0 until arr.length()).map { i -> arr.getJSONObject(i).let { FoxTask(it.optString("title"), it.optBoolean("done")) } }
 } catch (_: Exception) { emptyList() }
 
-private fun loadIdeas(prefs: android.content.SharedPreferences): List<String> = try {
-    val arr = JSONArray(prefs.getString("ideas", "[]"))
+private fun loadStrings(prefs: android.content.SharedPreferences, key: String): List<String> = try {
+    val arr = JSONArray(prefs.getString(key, "[]"))
     (0 until arr.length()).map { arr.getString(it) }
+} catch (_: Exception) { emptyList() }
+
+private fun loadBreaks(prefs: android.content.SharedPreferences): List<BreakPlan> = try {
+    val arr = JSONArray(prefs.getString("breaks", "[]"))
+    (0 until arr.length()).map { i -> arr.getJSONObject(i).let { BreakPlan(it.optString("name"), it.optString("start"), it.optString("end")) } }
 } catch (_: Exception) { emptyList() }
