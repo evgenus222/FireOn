@@ -127,6 +127,24 @@ private fun scheduleAlarm(context: Context, at: Long, title: String, body: Strin
     manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
 }
 
+private fun cancelAlarm(context: Context, id: Int) {
+    val intent = Intent(context, ReminderReceiver::class.java).apply { data = Uri.parse("foxapp://reminder/$id") }
+    val pending = PendingIntent.getBroadcast(context, id, intent,
+        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+    if (pending != null) {
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pending)
+        pending.cancel()
+    }
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val arr = try { JSONArray(prefs.getString("alarms", "[]")) } catch (_: Exception) { JSONArray() }
+    val kept = JSONArray()
+    for (i in 0 until arr.length()) {
+        val item = arr.optJSONObject(i) ?: continue
+        if (item.optInt("id") != id) kept.put(item)
+    }
+    prefs.edit().putString("alarms", kept.toString()).apply()
+}
+
 private fun saveAlarm(context: Context, at: Long, title: String, body: String, id: Int) {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val arr = try { JSONArray(prefs.getString("alarms", "[]")) } catch (_: Exception) { JSONArray() }
@@ -236,6 +254,7 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
                     saveAlarm(context, end, "Фокус завершён ✨", "Ты уделил(а) время важному. Сделай паузу, если хочется.", 70123)
                     toast = "Тихий спринт начался на $focusMinutes минут."
                 }, {
+                    cancelAlarm(context, 70123)
                     focusEnd = 0L; prefs.edit().putLong("focusEnd", 0L).apply(); toast = "Спринт остановлен. Никаких штрафов."
                 }, tasks.filter { !it.done }.take(1).firstOrNull()?.title ?: "Выбери одно небольшое дело")
                 2 -> BreaksFox(padding, breaks, breakName, { breakName = it }, breakStart, { breakStart = it }, breakEnd, { breakEnd = it }, lead, { lead = it; prefs.edit().putInt("lead", it).apply() }, ::addBreak, reminderInput, { reminderInput = it }, reminderTime, { reminderTime = it }, {
