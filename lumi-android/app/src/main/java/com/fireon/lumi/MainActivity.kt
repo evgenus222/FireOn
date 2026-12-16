@@ -297,7 +297,7 @@ private fun FoxApp(prefs: android.content.SharedPreferences) {
                 2 -> BreaksFox(padding, breaks, breakName, { breakName = it }, breakStart, { breakStart = it }, breakEnd, { breakEnd = it }, lead, { lead = it; prefs.edit().putInt("lead", it).apply() }, ::addBreak, reminderInput, { reminderInput = it }, reminderTime, { reminderTime = it }, {
                     val at = timeToday(reminderTime)
                     if (at == null) toast = "Введи время как 18:30" else addReminder(at, reminderInput)
-                }, { minutes -> addReminder(LocalDateTime.now().plusMinutes(minutes), reminderInput) })
+                }, { minutes -> addReminder(LocalDateTime.now().plusMinutes(minutes.toLong()), reminderInput) })
                 else -> NotesFox(padding, tasks, taskInput, { taskInput = it }, {
                     if (taskInput.isNotBlank()) { tasks = tasks + FoxTask(taskInput.trim()); taskInput = ""; persistTasks() }
                 }, { i -> tasks = tasks.mapIndexed { index, task -> if (index == i) task.copy(done = !task.done) else task }; persistTasks() },
