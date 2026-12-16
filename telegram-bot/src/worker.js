@@ -75,7 +75,7 @@ async function handleMessage(env, m) {
   if (await isAdmin(env, uid, chat) && text.startsWith("/admin") && !m.message_thread_id) {
     return say(env, chat, "<b>Панель FIREON</b>", {reply_markup:kb([[{text:"🆕 Новые",callback_data:"list:new"},{text:"🔎 На рассмотрении",callback_data:"list:review"}],[{text:"✅ Принятые",callback_data:"list:approved"},{text:"❌ Отклонённые",callback_data:"list:rejected"}]])});
   }
-  if (await isAdmin(env, uid, chat) && text.startsWith("/find ")) {
+  if (await isAdmin(env, uid, chat) && text.startsWith("/find ") && !m.message_thread_id) {
     const q = text.slice(6).trim();
     const rows = await env.DB.prepare("SELECT id,nickname,status FROM applications WHERE nickname LIKE ? OR username LIKE ? OR CAST(user_id AS TEXT) LIKE ? ORDER BY id DESC LIMIT 10").bind("%"+q+"%","%"+q.replace(/^@/,"")+"%","%"+q+"%").all();
     if (!rows.results.length) return say(env, chat, "Ничего не найдено.");
