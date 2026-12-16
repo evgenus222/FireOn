@@ -87,7 +87,7 @@ async function newApplication(env, user, answers) {
   const threadId = route.threadId;
   await env.DB.prepare("INSERT OR REPLACE INTO application_topics(application_id,chat_id,thread_id) VALUES(?,?,?)").bind(id,String(groupId),threadId || 0).run();
   const card = `🆕 <b>Новая заявка #${id}</b>\nИгрок: ${esc(user.first_name || "")} ${user.username ? "(@" + esc(user.username) + ")" : ""}\nTelegram ID: <code>${user.id}</code>\n\n<b>Ник:</b> ${esc(answers[0])}\n<b>О себе:</b> ${esc(answers[1])}\n<b>Общение:</b> ${esc(answers[2])}\n<b>Откуда узнал:</b> ${esc(answers[3])}\n\nСтатус: новая`;
-  const markup = kb([[{text:"👀 Взять на рассмотрение",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]]);
+  const markup = kb([[{text:"👀 Взять на рассмотрение",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`}],[{text:"🔒 Закрыть заявку",callback_data:`close:${id}`} ]]);
   await say(env, groupId, card, {...(threadId ? {message_thread_id:threadId} : {}),reply_markup:markup});
   // Сохраняем маршрут для всех сообщений игрока, пока заявка открыта.
   await env.DB.prepare("INSERT INTO pending_questions(user_id,application_id,chat_id,thread_id) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET application_id=excluded.application_id,chat_id=excluded.chat_id,thread_id=excluded.thread_id").bind(user.id,id,String(groupId),threadId).run();
@@ -107,7 +107,7 @@ async function openApp(env, chat, id, threadId) {
     threadId = topic?.thread_id || null;
   }
   const text = `<b>Заявка #${a.id}</b> · ${esc(a.status)}\nНик: ${esc(a.nickname)}\nTelegram ID: <code>${a.user_id}</code>\nUsername: @${esc(a.username)}\n\nО себе: ${esc(a.about)}\nОбщение: ${esc(a.social)}\nОткуда узнал: ${esc(a.source)}`;
-  return say(env, chat, text, { ...(threadId ? {message_thread_id:threadId} : {}), reply_markup:kb([[{text:"👀 Рассматриваю",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]])});
+  return say(env, chat, text, { ...(threadId ? {message_thread_id:threadId} : {}), reply_markup:kb([[{text:"👀 Рассматриваю",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`}],[{text:"🔒 Закрыть заявку",callback_data:`close:${id}`} ]])});
 }
 async function handleMessage(env, m) {
   const chat = m.chat.id, uid = m.from.id, text = (m.text || "").trim();
@@ -139,7 +139,42 @@ async function handleMessage(env, m) {
     return say(env,chat,"Начнём заявку в FIREON!\n\nНапиши свой ник в Minecraft.");
   }
   if (text === "💬 Задать вопрос") { await getPersonTopic(env,m.from); await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
+  if (await isAdmin(env,uid,chat) && text.startsWith("/close ")) {
+    const closeId=Number(text.slice(7).trim());
+    if (!Number.isInteger(closeId) || closeId<=0) return say(env,chat,"Использование: /close НОМЕР_ЗАЯВКИ");
+    const a=await env.DB.prepare("SELECT user_id FROM applications WHERE id=?").bind(closeId).first();
+    if (!a) return say(env,chat,"Заявка не найдена.");
+    await env.DB.prepare("UPDATE applications SET status='closed',updated_at=datetime('now') WHERE id=?").bind(closeId).run();
+    await env.DB.prepare("DELETE FROM pending_questions WHERE user_id=? AND application_id=?").bind(a.user_id,closeId).run();
+    await say(env,a.user_id,"Заявка FIREON #"+closeId+" закрыта администрацией. Теперь ты можешь подать новую заявку или задать вопрос.");
+    return say(env,chat,"Заявка #"+closeId+" закрыта.");
+  }
   const s = await getState(env, uid);
+  if (s?.step?.startsWith("apply_")) {
+    const answers = s.data ? JSON.parse(s.data) : [];
+    answers.push(text);
+    const steps = ["apply_nick","apply_about","apply_social","apply_source"];
+    const prompts = ["Напиши свой ник в Minecraft.","Коротко расскажи о себе: интересы, опыт игры и любые факты, которые считаешь важными.","Как ты относишься к общению с другими игроками и совместной игре?","Где ты узнал о FIREON?"];
+    if (answers.length < 4) {
+      await state(env,uid,steps[answers.length],JSON.stringify(answers));
+      return say(env,chat,prompts[answers.length]);
+    }
+    await clearState(env,uid);
+    return newApplication(env,m.from,answers);
+  }
+  if (s?.step === "support") {
+    const route = await getPersonTopic(env,m.from);
+    const msg = `💬 <b>Сообщение игрока</b>\nОт: ${esc(m.from.first_name || "")} ${m.from.username ? "(@" + esc(m.from.username) + ")" : ""}\nID: <code>${uid}</code>`;
+    await say(env,route.chatId,msg,{...(route.threadId ? {message_thread_id:route.threadId} : {}),reply_markup:kb([[{text:"Ответить",callback_data:`supportreply:${uid}`} ]])});
+    if (hasMedia(m)) {
+      const copied = await forwardMedia(env,m,route.chatId,route.threadId);
+      if (!copied.ok) return say(env,chat,"Не получилось передать вложение администрации. Попробуй ещё раз.");
+    } else {
+      await say(env,route.chatId,esc(text),route.threadId ? {message_thread_id:route.threadId} : {});
+    }
+    return say(env,chat,"Сообщение передано администрации. Ответ придёт сюда.");
+  }
+
   if (s?.step === "admin_reply" && await isAdmin(env, uid, chat)) {
     const payload = JSON.parse(s.data || "{}");
     // Принимаем следующее сообщение администратора после нажатия «Уточнить».
@@ -186,32 +221,6 @@ async function handleMessage(env, m) {
     // Не удаляем маршрут: все последующие сообщения и вложения идут в эту тему до решения по заявке.
     return say(env,chat,"Сообщение передано администрации FIREON.");
   }
-  if (s?.step === "support") {
-    const route = await getPersonTopic(env,m.from);
-    const msg = `💬 <b>Сообщение игрока</b>\nОт: ${esc(m.from.first_name || "")} ${m.from.username ? "(@" + esc(m.from.username) + ")" : ""}\nID: <code>${uid}</code>`;
-    await say(env,route.chatId,msg,{...(route.threadId ? {message_thread_id:route.threadId} : {}),reply_markup:kb([[{text:"Ответить",callback_data:`supportreply:${uid}`} ]])});
-    if (hasMedia(m)) {
-      const copied = await forwardMedia(env,m,route.chatId,route.threadId);
-      if (!copied.ok) return say(env,chat,"Не получилось передать вложение администрации. Попробуй ещё раз.");
-    } else {
-      await say(env,route.chatId,esc(text),route.threadId ? {message_thread_id:route.threadId} : {});
-    }
-    return say(env,chat,"Сообщение передано администрации. Ответ придёт сюда.");
-  }
-  if (s?.step?.startsWith("apply_")) {
-    const answers = s.data ? JSON.parse(s.data) : [];
-    answers.push(text);
-    const steps = ["apply_nick","apply_about","apply_social","apply_source"];
-    const prompts = ["Напиши свой ник в Minecraft.","Коротко расскажи о себе: интересы, опыт игры и любые факты, которые считаешь важными.","Как ты относишься к общению с другими игроками и совместной игре?","Где ты узнал о FIREON?"];
-    if (answers.length < 4) {
-      await state(env,uid,steps[answers.length],JSON.stringify(answers));
-      return say(env,chat,prompts[answers.length]);
-    }
-    await clearState(env,uid);
-    return newApplication(env,m.from,answers);
-  }
-
-
   // Не отвечаем на произвольные сообщения: это убирает спам во время обсуждений.
   return;
 }
@@ -227,6 +236,15 @@ async function handleCallback(env, q) {
   const id=Number(raw);
   if (action==="list") { await adminList(env,chat,raw); }
   if (action==="open") { await openApp(env,chat,id,q.message.message_thread_id); }
+  if (action==="close") {
+    const a=await env.DB.prepare("SELECT user_id FROM applications WHERE id=?").bind(id).first();
+    if (!a) return tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Заявка не найдена."});
+    await env.DB.prepare("UPDATE applications SET status='closed',updated_at=datetime('now') WHERE id=?").bind(id).run();
+    await env.DB.prepare("DELETE FROM pending_questions WHERE user_id=? AND application_id=?").bind(a.user_id,id).run();
+    await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Заявка закрыта."});
+    await say(env,a.user_id,"Заявка FIREON #"+id+" закрыта администрацией. Теперь ты можешь подать новую заявку или задать вопрос.");
+    return openApp(env,chat,id,q.message.message_thread_id);
+  }
   if (action==="review" || action==="approve" || action==="reject") {
     const status = action==="review"?"review":action==="approve"?"approved":"rejected";
     await env.DB.prepare("UPDATE applications SET status=?,updated_at=datetime('now') WHERE id=?").bind(status,id).run();
