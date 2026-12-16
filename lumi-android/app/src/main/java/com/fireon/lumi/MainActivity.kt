@@ -60,12 +60,15 @@ private val Cream = Color(0xFFFFF1E5)
 private val Sage = Color(0xFFB7D8B5)
 private val Muted = Color(0xFFB5A69D)
 private const val CHANNEL_ID = "lisyonok_reminders"
-private const val PREFS = "lisyonok"
+private const val PREFS = "lumi"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createChannel(this)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 404)
+        }
         setContent { FoxApp(getSharedPreferences(PREFS, Context.MODE_PRIVATE)) }
     }
 }
