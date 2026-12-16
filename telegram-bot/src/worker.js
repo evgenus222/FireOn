@@ -57,6 +57,10 @@ async function adminList(env, chat, status = "new") {
 async function openApp(env, chat, id, threadId) {
   const a = await env.DB.prepare("SELECT * FROM applications WHERE id=?").bind(id).first();
   if (!a) return say(env, chat, "Заявка не найдена.", threadId ? {message_thread_id:threadId} : {});
+  if (!threadId) {
+    const topic = await env.DB.prepare("SELECT thread_id FROM application_topics WHERE application_id=?").bind(id).first();
+    threadId = topic?.thread_id || null;
+  }
   const text = `<b>Заявка #${a.id}</b> · ${esc(a.status)}\nНик: ${esc(a.nickname)}\nTelegram ID: <code>${a.user_id}</code>\nUsername: @${esc(a.username)}\n\nО себе: ${esc(a.about)}\nОбщение: ${esc(a.social)}\nОткуда узнал: ${esc(a.source)}`;
   return say(env, chat, text, { ...(threadId ? {message_thread_id:threadId} : {}), reply_markup:kb([[{text:"👀 Рассматриваю",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]])});
 }
