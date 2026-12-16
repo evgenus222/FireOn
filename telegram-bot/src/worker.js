@@ -143,6 +143,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method==="GET" && url.pathname==="/") return new Response("FIREON Telegram bot is running.");
+    if (request.method==="GET" && url.pathname==="/setup") {
+      return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FIREON bot setup</title><main style="font:16px system-ui;max-width:520px;margin:12vh auto;padding:24px"><h2>Подключение Telegram</h2><p>Введи WEBHOOK_SECRET, сохранённый в Cloudflare. Значение отправится только этому Worker.</p><form id="f"><input id="s" type="password" autocomplete="off" required placeholder="WEBHOOK_SECRET" style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px 16px">Подключить Telegram</button></form><pre id="out" style="white-space:pre-wrap"></pre><script>document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('out');out.textContent='Подключаю…';try{const r=await fetch('/setup',{method:'POST',headers:{'X-Setup-Secret':document.getElementById('s').value}});const j=await r.json();out.textContent=JSON.stringify(j,null,2);if(j.ok)document.getElementById('s').value='';}catch(err){out.textContent='Ошибка запроса: '+err;}});</script></main>`,{headers:{"content-type":"text/html; charset=utf-8"}});
+    }
     if (request.method==="POST" && url.pathname==="/setup") {
       if (!env.WEBHOOK_SECRET || request.headers.get("X-Setup-Secret")!==env.WEBHOOK_SECRET) return new Response("Forbidden",{status:403});
       if (!env.BOT_TOKEN) return new Response("BOT_TOKEN is missing",{status:500});
