@@ -16,6 +16,11 @@ const menu = {
   keyboard: [[{text:"📝 Подать заявку"}],[{text:"💬 Задать вопрос"},{text:"ℹ️ О сервере"}]],
   resize_keyboard: true
 };
+const adminMenu = {
+  keyboard: [[{text:"🆕 Новые заявки"},{text:"🔎 На рассмотрении"}],[{text:"✅ Принятые"},{text:"❌ Отклонённые"}]],
+  resize_keyboard: true,
+  is_persistent: true
+};
 async function say(env, chat_id, text, extra = {}) {
   return tg(env, "sendMessage", { chat_id, text, parse_mode:"HTML", ...extra });
 }
@@ -47,6 +52,7 @@ async function newApplication(env, user, answers) {
   const card = `🆕 <b>Новая заявка #${id}</b>\nИгрок: ${esc(user.first_name || "")} ${user.username ? "(@" + esc(user.username) + ")" : ""}\nTelegram ID: <code>${user.id}</code>\n\n<b>Ник:</b> ${esc(answers[0])}\n<b>О себе:</b> ${esc(answers[1])}\n<b>Общение:</b> ${esc(answers[2])}\n<b>Откуда узнал:</b> ${esc(answers[3])}\n\nСтатус: новая`;
   const markup = kb([[{text:"👀 Взять на рассмотрение",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]]);
   await say(env, groupId, card, {message_thread_id:threadId,reply_markup:markup});
+  await say(env, groupId, "Панель администрации FIREON", {reply_markup:adminMenu});
   await say(env, user.id, "Спасибо! Заявка отправлена администрации FIREON. Мы напишем тебе сюда, когда рассмотрим её.", {reply_markup:menu});
 }
 async function adminList(env, chat, status = "new") {
@@ -72,10 +78,14 @@ async function handleMessage(env, m) {
     await clearState(env, uid);
     return say(env, chat, "Привет! Это бот сервера <b>FIREON</b>. Здесь можно подать заявку или связаться с администрацией.", {reply_markup:menu});
   }
-  if (await isAdmin(env, uid, chat) && text.startsWith("/admin") && !m.message_thread_id) {
+  if (await isAdmin(env, uid, chat) && text.startsWith("/admin")) {
     return say(env, chat, "<b>Панель FIREON</b>", {reply_markup:kb([[{text:"🆕 Новые",callback_data:"list:new"},{text:"🔎 На рассмотрении",callback_data:"list:review"}],[{text:"✅ Принятые",callback_data:"list:approved"},{text:"❌ Отклонённые",callback_data:"list:rejected"}]])});
   }
-  if (await isAdmin(env, uid, chat) && text.startsWith("/find ") && !m.message_thread_id) {
+  if (await isAdmin(env, uid, chat) && (text === "🆕 Новые заявки" || text === "🔎 На рассмотрении" || text === "✅ Принятые" || text === "❌ Отклонённые")) {
+    const status = text === "🆕 Новые заявки" ? "new" : text === "🔎 На рассмотрении" ? "review" : text === "✅ Принятые" ? "approved" : "rejected";
+    return adminList(env, chat, status);
+  }
+  if (await isAdmin(env, uid, chat) && text.startsWith("/find ")) {
     const q = text.slice(6).trim();
     const rows = await env.DB.prepare("SELECT id,nickname,status FROM applications WHERE nickname LIKE ? OR username LIKE ? OR CAST(user_id AS TEXT) LIKE ? ORDER BY id DESC LIMIT 10").bind("%"+q+"%","%"+q.replace(/^@/,"")+"%","%"+q+"%").all();
     if (!rows.results.length) return say(env, chat, "Ничего не найдено.");
