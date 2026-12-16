@@ -1,0 +1,8 @@
+name = "fireon-telegram-bot"
+main = "src/worker.js"
+compatibility_date = "2026-12-16"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fireon-applications"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
