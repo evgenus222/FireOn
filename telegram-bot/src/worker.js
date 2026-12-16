@@ -100,11 +100,17 @@ async function handleMessage(env, m) {
   const s = await getState(env, uid);
   if (s?.step === "admin_reply" && await isAdmin(env, uid, chat)) {
     const payload = JSON.parse(s.data || "{}");
-    if (!m.reply_to_message || Number(m.reply_to_message.message_id) !== Number(payload.promptMessageId)) return;
+    // Принимаем следующее сообщение администратора после нажатия «Уточнить».
+    // Не все клиенты Telegram передают reply_to_message вместе с ForceReply.
     const appId = Number(payload.appId);
     const app = await env.DB.prepare("SELECT user_id FROM applications WHERE id=?").bind(appId).first();
     if (!app) { await clearState(env,uid); return say(env,chat,"Заявка не найдена."); }
-    await say(env, app.user_id, "💬 <b>Сообщение от администрации FIREON:</b>\n\n"+esc(text));
+    const sent = await say(env, app.user_id, "💬 <b>Сообщение от администрации FIREON:</b>\\n\\n"+esc(text));
+    if (!sent.ok) {
+      console.error("Could not deliver admin message to applicant", sent);
+      await clearState(env,uid);
+      return say(env,chat,"❌ Не удалось отправить сообщение игроку. Telegram сообщает: "+esc(sent.description || "неизвестная ошибка"),payload.threadId ? {message_thread_id:payload.threadId} : {});
+    }
     await env.DB.prepare("INSERT INTO messages(application_id,sender_id,body,created_at) VALUES(?,?,?,datetime('now'))").bind(appId,uid,text).run();
     await env.DB.prepare("INSERT INTO pending_questions(user_id,application_id,chat_id,thread_id) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET application_id=excluded.application_id,chat_id=excluded.chat_id,thread_id=excluded.thread_id").bind(app.user_id,appId,String(chat),payload.threadId || null).run();
     await clearState(env,uid);
