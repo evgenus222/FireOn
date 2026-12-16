@@ -179,7 +179,6 @@ async function handleMessage(env, m) {
     return newApplication(env,m.from,answers);
   }
   if (s?.step === "support") {
-    const route = await getPersonTopic(env,m.from);
     const msg = `💬 <b>Сообщение игрока</b>\nОт: ${esc(m.from.first_name || "")} ${m.from.username ? "(@" + esc(m.from.username) + ")" : ""}\nID: <code>${uid}</code>`;
     const delivery = await sendToPersonTopic(env,m.from,"",msg,{reply_markup:kb([[{text:"Ответить",callback_data:`supportreply:${uid}`} ]])});
     const route = delivery.route;
