@@ -12,8 +12,9 @@ async function tg(env, method, body) {
 }
 const esc = (s = "") => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const kb = rows => ({ inline_keyboard: rows });
+const SITE_URL = "https://evgenus222.github.io/FireOn/";
 const menu = {
-  keyboard: [[{text:"📝 Подать заявку"}],[{text:"💬 Задать вопрос"},{text:"ℹ️ О сервере"}]],
+  keyboard: [[{text:"📝 Подать заявку"}],[{text:"💬 Задать вопрос"}],[{text:"🌐 Сайт FIREON",url:SITE_URL}]],
   resize_keyboard: true
 };
 const adminMenu = {
@@ -23,6 +24,24 @@ const adminMenu = {
 };
 async function say(env, chat_id, text, extra = {}) {
   return tg(env, "sendMessage", { chat_id, text, parse_mode:"HTML", ...extra });
+}
+function mediaLabel(m) {
+  if (m.photo) return "изображение";
+  if (m.video) return "видео";
+  if (m.audio) return "аудио";
+  if (m.voice) return "голосовое сообщение";
+  if (m.video_note) return "видеосообщение";
+  if (m.animation) return "анимация";
+  if (m.document) return "файл";
+  if (m.sticker) return "стикер";
+  return "вложение";
+}
+function hasMedia(m) {
+  return !!(m.photo || m.video || m.audio || m.voice || m.video_note || m.animation || m.document || m.sticker);
+}
+async function forwardMedia(env, m, targetChat, threadId = null) {
+  const extra = threadId ? {message_thread_id:threadId} : {};
+  return tg(env, "copyMessage", {chat_id:targetChat, from_chat_id:m.chat.id, message_id:m.message_id, ...extra});
 }
 async function state(env, uid, step, data = "") {
   await env.DB.prepare("INSERT INTO sessions(user_id,step,data) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET step=excluded.step,data=excluded.data")
@@ -108,13 +127,15 @@ async function handleMessage(env, m) {
     const appId = Number(payload.appId);
     const app = await env.DB.prepare("SELECT user_id FROM applications WHERE id=?").bind(appId).first();
     if (!app) { await clearState(env,uid); return say(env,chat,"Заявка не найдена."); }
-    const sent = await say(env, app.user_id, "💬 <b>Сообщение от администрации FIREON:</b>\n\n"+esc(text));
+    const sent = hasMedia(m)
+      ? await forwardMedia(env,m,app.user_id)
+      : await say(env, app.user_id, "💬 <b>Сообщение от администрации FIREON:</b>\n\n"+esc(text));
     if (!sent.ok) {
       console.error("Could not deliver admin message to applicant", sent);
       await clearState(env,uid);
       return say(env,chat,"❌ Не удалось отправить сообщение игроку. Telegram сообщает: "+esc(sent.description || "неизвестная ошибка"),payload.threadId ? {message_thread_id:payload.threadId} : {});
     }
-    await env.DB.prepare("INSERT INTO messages(application_id,sender_id,body,created_at) VALUES(?,?,?,datetime('now'))").bind(appId,uid,text).run();
+    await env.DB.prepare("INSERT INTO messages(application_id,sender_id,body,created_at) VALUES(?,?,?,datetime('now'))").bind(appId,uid,hasMedia(m) ? "[Вложение: "+mediaLabel(m)+"] "+(m.caption || "") : text).run();
     await env.DB.prepare("INSERT INTO pending_questions(user_id,application_id,chat_id,thread_id) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET application_id=excluded.application_id,chat_id=excluded.chat_id,thread_id=excluded.thread_id").bind(app.user_id,appId,String(chat),payload.threadId || null).run();
     await clearState(env,uid);
     return say(env,chat,"Сообщение отправлено игроку.",payload.threadId ? {message_thread_id:payload.threadId} : {});
@@ -126,16 +147,30 @@ async function handleMessage(env, m) {
   }
   const pending = await env.DB.prepare("SELECT application_id,chat_id,thread_id FROM pending_questions WHERE user_id=?").bind(uid).first();
   if (pending && chat !== Number(pending.chat_id)) {
-    await env.DB.prepare("INSERT INTO messages(application_id,sender_id,body,created_at) VALUES(?,?,?,datetime('now'))").bind(pending.application_id,uid,text).run();
-    await say(env,pending.chat_id,`📩 <b>Ответ игрока по заявке #${pending.application_id}</b>\n\n${esc(text)}`,pending.thread_id ? {message_thread_id:pending.thread_id} : {});
-    // Не удаляем маршрут после первого сообщения: игрок может отправить продолжение отдельными сообщениями.
+    const body = hasMedia(m) ? "[Вложение: "+mediaLabel(m)+"] "+(m.caption || "") : text;
+    await env.DB.prepare("INSERT INTO messages(application_id,sender_id,body,created_at) VALUES(?,?,?,datetime('now'))").bind(pending.application_id,uid,body).run();
+    const extra = pending.thread_id ? {message_thread_id:pending.thread_id} : {};
+    await say(env,pending.chat_id,`📩 <b>Сообщение игрока по заявке #${pending.application_id}</b>`,extra);
+    if (hasMedia(m)) {
+      const copied = await forwardMedia(env,m,pending.chat_id,pending.thread_id);
+      if (!copied.ok) return say(env,chat,"Не получилось передать вложение администрации. Попробуй отправить его ещё раз.");
+    } else {
+      await say(env,pending.chat_id,esc(text),extra);
+    }
+    // Не удаляем маршрут: все последующие сообщения и вложения идут в эту тему до решения по заявке.
     return say(env,chat,"Сообщение передано администрации FIREON.");
   }
   if (s?.step === "support") {
-    const admins = (env.ADMIN_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
-    if (env.ADMIN_GROUP_ID) admins.push(String(env.ADMIN_GROUP_ID));
-    const msg = `💬 <b>Вопрос игрока</b>\nОт: ${esc(m.from.first_name || "")} ${m.from.username ? "(@" + esc(m.from.username) + ")" : ""}\nID: <code>${uid}</code>\n\n${esc(text)}`;
-    for (const a of admins) await say(env,a,msg,{reply_markup:kb([[{text:"Ответить",callback_data:`supportreply:${uid}`} ]])});
+    const groupId = env.ADMIN_GROUP_ID;
+    if (!groupId) return say(env,chat,"Связь с администрацией временно недоступна.");
+    const msg = `💬 <b>Сообщение игрока</b>\nОт: ${esc(m.from.first_name || "")} ${m.from.username ? "(@" + esc(m.from.username) + ")" : ""}\nID: <code>${uid}</code>`;
+    await say(env,groupId,msg,{reply_markup:kb([[{text:"Ответить",callback_data:`supportreply:${uid}`} ]])});
+    if (hasMedia(m)) {
+      const copied = await forwardMedia(env,m,groupId);
+      if (!copied.ok) return say(env,chat,"Не получилось передать вложение администрации. Попробуй ещё раз.");
+    } else {
+      await say(env,groupId,esc(text));
+    }
     return say(env,chat,"Сообщение передано администрации. Ответ придёт сюда.");
   }
   if (s?.step?.startsWith("apply_")) {
@@ -157,7 +192,7 @@ async function handleMessage(env, m) {
     return say(env,chat,"Начнём заявку в FIREON!\n\nНапиши свой ник в Minecraft.");
   }
   if (text === "💬 Задать вопрос") { await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
-  if (text === "ℹ️ О сервере") return say(env,chat,"<b>FIREON</b> — Minecraft-сервер.\nIP: <code>fireon.gomc.fun</code>\nTelegram-чат: https://t.me/+qu6QnK_L-b04Yjcy\nКанал: https://t.me/fireon_mc");
+
   // Не отвечаем на произвольные сообщения: это убирает спам во время обсуждений.
   return;
 }
@@ -179,13 +214,14 @@ async function handleCallback(env, q) {
     const a=await env.DB.prepare("SELECT user_id,nickname FROM applications WHERE id=?").bind(id).first();
     if (a && action==="approve") {
       await env.DB.prepare("DELETE FROM pending_questions WHERE user_id=?").bind(a.user_id).run();
-      await say(env,a.user_id,"🎉 <b>Твоя заявка в FIREON одобрена!</b>\n\nIP: <code>fireon.gomc.fun</code>\nЧат: https://t.me/+qu6QnK_L-b04Yjcy\nКанал: https://t.me/fireon_mc\n\nНе забудь ознакомиться с правилами. Хорошей игры!");
+      await say(env,a.user_id,"🎉 <b>Статус заявки FIREON: ПРИНЯТА</b>\n\nТвоя заявка одобрена!\nIP: <code>fireon.gomc.fun</code>\nЧат: https://t.me/+qu6QnK_L-b04Yjcy\nКанал: https://t.me/fireon_mc\nСайт: "+SITE_URL+"\n\nНе забудь ознакомиться с правилами. Хорошей игры!");
     }
     if (a && action==="reject") {
       await env.DB.prepare("DELETE FROM pending_questions WHERE user_id=?").bind(a.user_id).run();
-      await say(env,a.user_id,"Спасибо за интерес к FIREON. К сожалению, сейчас мы не можем принять заявку. Желаем найти подходящий сервер!");
+      await say(env,a.user_id,"Статус заявки FIREON: <b>ОТКЛОНЕНА</b>\n\nСпасибо за интерес к FIREON. К сожалению, сейчас мы не можем принять заявку. Желаем найти подходящий сервер!");
     }
-    await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"Статус обновлён."});
+    const statusLabel = status==="approved" ? "ПРИНЯТА" : status==="rejected" ? "ОТКЛОНЕНА" : "НА РАССМОТРЕНИИ";
+    await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:`Заявка #${id}: ${statusLabel}`});
     return openApp(env,chat,id,q.message.message_thread_id);
   }
   if (action==="reply" || action==="ask") {
