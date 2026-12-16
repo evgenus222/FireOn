@@ -134,8 +134,8 @@ async function handleMessage(env, m) {
   }
   if (text === "💬 Задать вопрос") { await state(env,uid,"support",""); return say(env,chat,"Напиши вопрос одним сообщением. Я передам его администрации."); }
   if (text === "ℹ️ О сервере") return say(env,chat,"<b>FIREON</b> — Minecraft-сервер.\nIP: <code>fireon.gomc.fun</code>\nTelegram-чат: https://t.me/+qu6QnK_L-b04Yjcy\nКанал: https://t.me/fireon_mc");
-  if (String(chat) === String(env.ADMIN_GROUP_ID)) return;
-  return say(env,chat,"Выбери действие в меню ниже или напиши /start.",{reply_markup:menu});
+  // Не отвечаем на произвольные сообщения: это убирает спам во время обсуждений.
+  return;
 }
 async function handleCallback(env, q) {
   const uid=q.from.id, chat=q.message.chat.id, data=q.data || "";
