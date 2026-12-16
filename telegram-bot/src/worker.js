@@ -52,7 +52,12 @@ async function newApplication(env, user, answers) {
   const card = `🆕 <b>Новая заявка #${id}</b>\nИгрок: ${esc(user.first_name || "")} ${user.username ? "(@" + esc(user.username) + ")" : ""}\nTelegram ID: <code>${user.id}</code>\n\n<b>Ник:</b> ${esc(answers[0])}\n<b>О себе:</b> ${esc(answers[1])}\n<b>Общение:</b> ${esc(answers[2])}\n<b>Откуда узнал:</b> ${esc(answers[3])}\n\nСтатус: новая`;
   const markup = kb([[{text:"👀 Взять на рассмотрение",callback_data:`review:${id}`},{text:"✉️ Уточнить",callback_data:`ask:${id}`}],[{text:"✅ Принять",callback_data:`approve:${id}`},{text:"❌ Отклонить",callback_data:`reject:${id}`}],[{text:"💬 Ответить",callback_data:`reply:${id}`} ]]);
   await say(env, groupId, card, {message_thread_id:threadId,reply_markup:markup});
-  await say(env, groupId, "Панель администрации FIREON", {reply_markup:adminMenu});
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT)").run();
+  const panel = await env.DB.prepare("SELECT value FROM bot_settings WHERE key=?").bind("admin_keyboard_sent").first();
+  if (!panel) {
+    await say(env, groupId, "Панель администрации FIREON", {reply_markup:adminMenu});
+    await env.DB.prepare("INSERT OR IGNORE INTO bot_settings(key,value) VALUES(?,?)").bind("admin_keyboard_sent","1").run();
+  }
   await say(env, user.id, "Спасибо! Заявка отправлена администрации FIREON. Мы напишем тебе сюда, когда рассмотрим её.", {reply_markup:menu});
 }
 async function adminList(env, chat, status = "new") {
