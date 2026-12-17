@@ -36,6 +36,7 @@ import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -253,7 +254,18 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
         audioExecutor.execute(() -> {
             try {
                 AudioInputStream source = new MpegAudioFileReader().getAudioInputStream(track.path.toFile());
-                AudioInputStream pcm = AudioSystem.getAudioInputStream(OUTPUT_FORMAT, source);
+                AudioFormat mpegFormat = source.getFormat();
+                float sourceRate = mpegFormat.getSampleRate();
+                int sourceChannels = mpegFormat.getChannels();
+                if (!Float.isFinite(sourceRate) || sourceRate <= 0 || sourceChannels < 1) {
+                    throw new IOException("Unsupported MP3 audio format: " + mpegFormat);
+                }
+                AudioFormat decodeFormat = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED,
+                        sourceRate, 16, sourceChannels, sourceChannels * 2, sourceRate, false);
+                AudioInputStream decodedPcm = AudioSystem.getAudioInputStream(decodeFormat, source);
+                AudioInputStream pcm = new AudioInputStream(
+                        new PcmResamplingInputStream(decodedPcm, sourceRate, sourceChannels),
+                        OUTPUT_FORMAT, AudioSystem.NOT_SPECIFIED);
                 streamRef[0] = pcm;
                 if (playbackGeneration.get() != session || stopped) { closeStream(pcm); return; }
                 decodedStream = pcm;
@@ -300,6 +312,101 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
             samples[i] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(sample * volume)));
         }
         return samples;
+    }
+
+    /**
+     * Converts decoded signed 16-bit little-endian PCM to 48 kHz mono.
+     * MP3SPI decodes first; this class performs channel mixing and linear resampling.
+     */
+    private static final class PcmResamplingInputStream extends InputStream {
+        private final AudioInputStream source;
+        private final double sourceRate;
+        private final int channels;
+        private final byte[] frameBytes;
+        private long sourceIndex;
+        private long outputIndex;
+        private short first;
+        private short second;
+        private boolean hasFirst;
+        private boolean hasSecond;
+        private boolean lowByteNext = true;
+        private short pendingSample;
+
+        private PcmResamplingInputStream(AudioInputStream source, double sourceRate, int channels) throws IOException {
+            this.source = source;
+            this.sourceRate = sourceRate;
+            this.channels = channels;
+            this.frameBytes = new byte[channels * 2];
+            hasFirst = readMonoFrame();
+            hasSecond = hasFirst && readMonoFrame();
+        }
+
+        private boolean readMonoFrame() throws IOException {
+            int offset = 0;
+            while (offset < frameBytes.length) {
+                int count = source.read(frameBytes, offset, frameBytes.length - offset);
+                if (count < 0) {
+                    if (offset == 0) return false;
+                    throw new IOException("Incomplete PCM audio frame");
+                }
+                if (count == 0) continue;
+                offset += count;
+            }
+            long sum = 0;
+            for (int channel = 0; channel < channels; channel++) {
+                int p = channel * 2;
+                sum += (short) ((frameBytes[p] & 0xff) | (frameBytes[p + 1] << 8));
+            }
+            pendingSample = (short) (sum / channels);
+            return true;
+        }
+
+        private short readNextMono() throws IOException {
+            if (!readMonoFrame()) return 0;
+            return pendingSample;
+        }
+
+        private short nextOutputSample() throws IOException {
+            if (!hasFirst) return 0;
+            double position = outputIndex * sourceRate / 48000.0;
+            long wanted = (long) position;
+            while (sourceIndex < wanted && hasSecond) {
+                first = second;
+                sourceIndex++;
+                hasSecond = readMonoFrame();
+                if (hasSecond) second = pendingSample;
+            }
+            double fraction = position - sourceIndex;
+            short next = hasSecond ? second : first;
+            long interpolated = Math.round(first + (next - first) * fraction);
+            outputIndex++;
+            return (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, interpolated));
+        }
+
+        @Override public int read() throws IOException {
+            if (lowByteNext) {
+                pendingSample = nextOutputSample();
+                lowByteNext = false;
+                return pendingSample & 0xff;
+            }
+            lowByteNext = true;
+            return (pendingSample >>> 8) & 0xff;
+        }
+
+        @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (buffer == null) throw new NullPointerException("buffer");
+            if (offset < 0 || length < 0 || length > buffer.length - offset) throw new IndexOutOfBoundsException();
+            if (length == 0) return 0;
+            int written = 0;
+            while (written < length) {
+                int value = read();
+                if (value < 0) break;
+                buffer[offset + written++] = (byte) value;
+            }
+            return written == 0 ? -1 : written;
+        }
+
+        @Override public void close() throws IOException { source.close(); }
     }
 
     private void closeStream(AudioInputStream stream) { if (stream != null) try { stream.close(); } catch (IOException ignored) {} }
