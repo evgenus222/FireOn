@@ -1,0 +1,9 @@
+# FireOn Soundpad settings
+range: 48.0
+volume: 0.85
+# Sound origin follows the DJ. If false, it stays at the start location.
+follow-dj: true
+# Refresh interval in seconds for detecting new CustomDiscs tracks.
+library-refresh-seconds: 30
+# Quick slots 1-9. Values are filenames from CustomDiscs/musicdata.
+quick-slots: {}

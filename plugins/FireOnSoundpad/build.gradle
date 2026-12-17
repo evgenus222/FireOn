@@ -1,0 +1,30 @@
+plugins { id 'java' }
+
+group = 'ru.fireon'
+version = '1.0.0'
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+    maven { url = 'https://maven.maxhenkel.de/repository/public' }
+}
+
+dependencies {
+    compileOnly 'io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT'
+    compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.0'
+    implementation('com.googlecode.soundlibs:mp3spi:1.9.5.4') { exclude group: 'junit', module: 'junit' }
+    implementation 'org.jflac:jflac-codec:1.5.2'
+}
+
+jar {
+    archiveBaseName = 'FireOnSoundpad'
+    archiveVersion = '1.0.0'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+}

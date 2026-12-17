@@ -1,0 +1,334 @@
+package ru.fireon.soundpad;
+
+import de.maxhenkel.voicechat.api.BukkitVoicechatService;
+import de.maxhenkel.voicechat.api.VoicechatApi;
+import de.maxhenkel.voicechat.api.VoicechatPlugin;
+import de.maxhenkel.voicechat.api.VoicechatServerApi;
+import de.maxhenkel.voicechat.api.VolumeCategory;
+import de.maxhenkel.voicechat.api.audiochannel.AudioPlayer;
+import de.maxhenkel.voicechat.api.audiochannel.LocationalAudioChannel;
+import de.maxhenkel.voicechat.api.events.EventRegistration;
+import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Level;
+
+public final class FireOnSoundpad extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
+    private static final String PREFIX = ChatColor.DARK_GRAY + "[" + ChatColor.GOLD + "FIREON" + ChatColor.DARK_GRAY + "] " + ChatColor.GRAY;
+    private static final int[] TRACK_SLOTS = {10,11,12,13,14,15,16,19,20,21,22,23,24,25,28,29,30,31,32,33,34,37,38,39,40,41,42,43};
+    private static final AudioFormat OUTPUT_FORMAT = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, 48000F, 16, 1, 2, 48000F, false);
+
+    private final List<Track> tracks = new ArrayList<>();
+    private final Map<UUID, String> searches = new ConcurrentHashMap<>();
+    private final ExecutorService audioExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "FireOnSoundpad-Audio"); t.setDaemon(true); return t;
+    });
+    private final NamespacedKey actionKey = new NamespacedKey(this, "action");
+    private VoicechatServerApi voiceApi;
+    private AudioPlayer audioPlayer;
+    private LocationalAudioChannel channel;
+    private AudioInputStream decodedStream;
+    private UUID djId;
+    private Track playing;
+    private volatile boolean paused;
+    private volatile boolean stopped = true;
+    private volatile float volume;
+    private BukkitTask followTask;
+
+    @Override public void onEnable() {
+        saveDefaultConfig();
+        volume = (float) getConfig().getDouble("volume", 0.85);
+        refreshLibrary();
+        getServer().getPluginManager().registerEvents(this, this);
+        if (getCommand("soundpad") != null) {
+            getCommand("soundpad").setExecutor(this);
+            getCommand("soundpad").setTabCompleter(this);
+        }
+        BukkitVoicechatService service = getServer().getServicesManager().load(BukkitVoicechatService.class);
+        if (service == null) {
+            getLogger().severe("Simple Voice Chat API was not found. Install/enable the Paper server plugin for Simple Voice Chat, then restart.");
+        } else {
+            service.registerPlugin(new SoundpadVoicePlugin());
+        }
+        long refreshTicks = Math.max(10, getConfig().getLong("library-refresh-seconds", 30)) * 20L;
+        Bukkit.getScheduler().runTaskTimer(this, this::refreshLibrary, refreshTicks, refreshTicks);
+        getLogger().info("FireOn Soundpad enabled. Tracks found: " + tracks.size());
+    }
+
+    @Override public void onDisable() {
+        stopPlayback();
+        if (followTask != null) followTask.cancel();
+        audioExecutor.shutdownNow();
+    }
+
+    private Path musicDirectory() {
+        var customDiscs = getServer().getPluginManager().getPlugin("CustomDiscs");
+        if (customDiscs != null) return customDiscs.getDataFolder().toPath().resolve("musicdata");
+        return getDataFolder().toPath().getParent().resolve("CustomDiscs").resolve("musicdata");
+    }
+
+    private synchronized void refreshLibrary() {
+        Path root = musicDirectory();
+        try {
+            Files.createDirectories(root);
+            List<Track> found = new ArrayList<>();
+            try (var paths = Files.walk(root)) {
+                paths.filter(Files::isRegularFile)
+                    .filter(p -> {
+                        String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
+                        return n.endsWith(".mp3") || n.endsWith(".wav") || n.endsWith(".flac");
+                    })
+                    .forEach(p -> found.add(new Track(p, root.relativize(p).toString().replace('\\\\', '/'))));
+            }
+            found.sort(Comparator.comparing(t -> t.fileName.toLowerCase(Locale.ROOT)));
+            tracks.clear(); tracks.addAll(found);
+        } catch (IOException e) {
+            getLogger().log(Level.WARNING, "Could not read CustomDiscs musicdata folder: " + root, e);
+        }
+    }
+
+    @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (!(sender instanceof Player player)) { sender.sendMessage("This command can only be used in-game."); return true; }
+        if (!player.hasPermission("fireonsoundpad.use")) { player.sendMessage(PREFIX + ChatColor.RED + "У тебя нет доступа к Soundpad."); return true; }
+        if (args.length > 0 && args[0].equalsIgnoreCase("search")) {
+            searches.put(player.getUniqueId(), String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length)).trim());
+            openMenu(player, 0); return true;
+        }
+        if (args.length > 0 && args[0].equalsIgnoreCase("pin")) {
+            if (!player.hasPermission("fireonsoundpad.admin")) { player.sendMessage(PREFIX + ChatColor.RED + "Недостаточно прав."); return true; }
+            if (args.length < 3) { player.sendMessage(PREFIX + "Использование: /soundpad pin <1-9> <имя-файла>"); return true; }
+            int slot;
+            try { slot = Integer.parseInt(args[1]); } catch (NumberFormatException ex) { player.sendMessage(PREFIX + ChatColor.RED + "Слот должен быть от 1 до 9."); return true; }
+            if (slot < 1 || slot > 9) { player.sendMessage(PREFIX + ChatColor.RED + "Слот должен быть от 1 до 9."); return true; }
+            String wanted = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length));
+            Track match = tracks.stream().filter(t -> t.fileName.equalsIgnoreCase(wanted) || t.path.getFileName().toString().equalsIgnoreCase(wanted)).findFirst().orElse(null);
+            if (match == null) { player.sendMessage(PREFIX + ChatColor.RED + "Файл не найден в библиотеке CustomDiscs."); return true; }
+            getConfig().set("quick-slots." + slot, match.fileName); saveConfig();
+            player.sendMessage(PREFIX + ChatColor.GREEN + "Слот " + slot + " назначен: " + match.displayName()); return true;
+        }
+        if (args.length > 0 && args[0].equalsIgnoreCase("unpin")) {
+            if (!player.hasPermission("fireonsoundpad.admin")) { player.sendMessage(PREFIX + ChatColor.RED + "Недостаточно прав."); return true; }
+            if (args.length < 2) { player.sendMessage(PREFIX + "Использование: /soundpad unpin <1-9>"); return true; }
+            getConfig().set("quick-slots." + args[1], null); saveConfig(); player.sendMessage(PREFIX + ChatColor.GREEN + "Быстрый слот очищен."); return true;
+        }
+        if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
+            if (!player.hasPermission("fireonsoundpad.admin")) { player.sendMessage(PREFIX + ChatColor.RED + "Недостаточно прав."); return true; }
+            reloadConfig(); refreshLibrary(); player.sendMessage(PREFIX + ChatColor.GREEN + "Библиотека обновлена: " + tracks.size() + " треков."); return true;
+        }
+        searches.remove(player.getUniqueId()); openMenu(player, 0); return true;
+    }
+
+    @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (args.length == 1) return List.of("search", "pin", "unpin", "reload").stream().filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+        if (args.length == 2 && args[0].equalsIgnoreCase("pin")) return List.of("1","2","3","4","5","6","7","8","9");
+        if (args.length == 2 && args[0].equalsIgnoreCase("unpin")) return List.of("1","2","3","4","5","6","7","8","9");
+        return List.of();
+    }
+
+    private void openMenu(Player player, int page) {
+        List<Track> visible = filteredTracks(player);
+        int pages = Math.max(1, (visible.size() + TRACK_SLOTS.length - 1) / TRACK_SLOTS.length);
+        int safePage = Math.max(0, Math.min(page, pages - 1));
+        SoundpadHolder holder = new SoundpadHolder(safePage);
+        Inventory inv = Bukkit.createInventory(holder, 54, ChatColor.DARK_GRAY + "FIREON " + ChatColor.GOLD + "Soundpad" + ChatColor.DARK_GRAY + " • " + (safePage + 1) + "/" + pages);
+        holder.inventory = inv;
+        ItemStack filler = item(Material.BLACK_STAINED_GLASS_PANE, " ", null);
+        for (int i = 0; i < 54; i++) inv.setItem(i, filler);
+        for (int i = 0; i < 9; i++) {
+            String file = getConfig().getString("quick-slots." + (i + 1));
+            Track quick = findTrack(file);
+            inv.setItem(i, quick == null ? item(Material.GRAY_STAINED_GLASS_PANE, ChatColor.DARK_GRAY + "Быстрый слот " + (i + 1), "Назначить: /soundpad pin " + (i + 1) + " <файл>") : trackItem(quick, true));
+            if (quick != null) inv.getItem(i).getItemMeta().getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "track:" + quick.fileName);
+        }
+        inv.setItem(4, item(Material.NOTE_BLOCK, ChatColor.GOLD + "FIREON SOUNDPAD", "Библиотека CustomDiscs", "Треков: " + tracks.size(), "Клик по треку — воспроизвести"));
+        for (int i = 0; i < TRACK_SLOTS.length; i++) {
+            int index = safePage * TRACK_SLOTS.length + i;
+            if (index >= visible.size()) break;
+            inv.setItem(TRACK_SLOTS[i], trackItem(visible.get(index), false));
+        }
+        inv.setItem(45, item(Material.ARROW, ChatColor.YELLOW + "Предыдущая страница", null));
+        inv.setItem(47, item(Material.MAP, ChatColor.AQUA + "Поиск", "/soundpad search <текст>"));
+        inv.setItem(48, item(Material.SPYGLASS, ChatColor.GREEN + "Обновить библиотеку", "Автоматически читается папка CustomDiscs/musicdata"));
+        inv.setItem(49, item(Material.BARRIER, ChatColor.RED + "STOP", "Остановить воспроизведение"));
+        inv.setItem(50, item(paused ? Material.LIME_DYE : Material.YELLOW_DYE, paused ? ChatColor.GREEN + "Продолжить" : ChatColor.YELLOW + "Пауза", null));
+        inv.setItem(51, item(Material.PAPER, ChatColor.GOLD + "Сейчас играет", playing == null ? "Ничего" : playing.displayName()));
+        inv.setItem(53, item(Material.ARROW, ChatColor.YELLOW + "Следующая страница", null));
+        player.openInventory(inv);
+    }
+
+    private List<Track> filteredTracks(Player player) {
+        String q = searches.getOrDefault(player.getUniqueId(), "").toLowerCase(Locale.ROOT);
+        synchronized (this) { return tracks.stream().filter(t -> q.isBlank() || t.fileName.toLowerCase(Locale.ROOT).contains(q) || t.displayName().toLowerCase(Locale.ROOT).contains(q)).toList(); }
+    }
+
+    private Track findTrack(String file) {
+        if (file == null) return null;
+        synchronized (this) { return tracks.stream().filter(t -> t.fileName.equalsIgnoreCase(file)).findFirst().orElse(null); }
+    }
+
+    private ItemStack trackItem(Track track, boolean quick) {
+        Material mat = playing != null && playing.path.equals(track.path) ? Material.LIME_CONCRETE : (quick ? Material.GOLD_BLOCK : Material.MUSIC_DISC_13);
+        return item(mat, (playing != null && playing.path.equals(track.path) ? ChatColor.GREEN + "▶ " : ChatColor.WHITE) + track.displayName(), "Файл: " + track.fileName, "Нажми, чтобы запустить", quick ? "Быстрый запуск" : "Библиотека");
+    }
+
+    private ItemStack item(Material material, String name, String... lore) {
+        ItemStack stack = new ItemStack(material); ItemMeta meta = stack.getItemMeta(); meta.setDisplayName(name);
+        if (lore != null) meta.setLore(java.util.Arrays.stream(lore).filter(s -> s != null).map(s -> ChatColor.GRAY + s).toList());
+        stack.setItemMeta(meta); return stack;
+    }
+
+    @EventHandler public void onInventoryClick(InventoryClickEvent event) {
+        if (!(event.getView().getTopInventory().getHolder() instanceof SoundpadHolder holder)) return;
+        event.setCancelled(true);
+        if (!(event.getWhoClicked() instanceof Player player) || event.getClickedInventory() == null || event.getClickedInventory() != event.getView().getTopInventory()) return;
+        int slot = event.getSlot();
+        if (slot >= 0 && slot <= 8) {
+            String file = getConfig().getString("quick-slots." + (slot + 1)); Track t = findTrack(file); if (t != null) play(player, t); else player.sendMessage(PREFIX + "Слот пуст. Администратор может назначить его командой /soundpad pin " + (slot + 1) + " <файл>.");
+            openMenu(player, holder.page); return;
+        }
+        if (slot == 45) { openMenu(player, holder.page - 1); return; }
+        if (slot == 53) { openMenu(player, holder.page + 1); return; }
+        if (slot == 48) { refreshLibrary(); openMenu(player, holder.page); return; }
+        if (slot == 49) { if (canControl(player)) { stopPlayback(); player.sendMessage(PREFIX + ChatColor.RED + "Воспроизведение остановлено."); } else noDj(player); openMenu(player, holder.page); return; }
+        if (slot == 50) { if (canControl(player)) { paused = !paused; player.sendMessage(PREFIX + (paused ? "Пауза." : "Продолжено.")); } else noDj(player); openMenu(player, holder.page); return; }
+        if (slot == 47) { player.closeInventory(); player.sendMessage(PREFIX + "Поиск: /soundpad search <текст>. Сброс: /soundpad"); return; }
+        if (slot == 51) { if (playing != null) player.sendMessage(PREFIX + "Сейчас играет: " + playing.displayName()); else player.sendMessage(PREFIX + "Сейчас ничего не играет."); return; }
+        int index = java.util.Arrays.binarySearch(TRACK_SLOTS, slot);
+        if (index >= 0) { List<Track> visible = filteredTracks(player); int actual = holder.page * TRACK_SLOTS.length + index; if (actual < visible.size()) { if (canControl(player)) play(player, visible.get(actual)); else noDj(player); } }
+        openMenu(player, holder.page);
+    }
+
+    private boolean canControl(Player p) { return p.hasPermission("fireonsoundpad.dj"); }
+    private void noDj(Player p) { p.sendMessage(PREFIX + ChatColor.RED + "Только ведущие с правом fireonsoundpad.dj могут управлять музыкой."); }
+
+    private void play(Player dj, Track track) {
+        if (!canControl(dj)) { noDj(dj); return; }
+        if (voiceApi == null) { dj.sendMessage(PREFIX + ChatColor.RED + "Simple Voice Chat ещё не подключился."); return; }
+        stopPlayback();
+        Location start = dj.getLocation().clone();
+        channel = voiceApi.createLocationalAudioChannel(UUID.randomUUID(), voiceApi.fromServerLevel(dj.getWorld()), voiceApi.createPosition(start.getX(), start.getY(), start.getZ()));
+        if (channel == null) { dj.sendMessage(PREFIX + ChatColor.RED + "Не удалось создать аудиоканал. Проверь Simple Voice Chat."); return; }
+        channel.setDistance((float) getConfig().getDouble("range", 48.0));
+        channel.setCategory("fireon_soundpad");
+        djId = dj.getUniqueId(); playing = track; paused = false; stopped = false;
+        final AudioInputStream[] streamRef = new AudioInputStream[1];
+        audioExecutor.execute(() -> {
+            try {
+                AudioInputStream source = AudioSystem.getAudioInputStream(track.path.toFile());
+                AudioInputStream pcm = AudioSystem.getAudioInputStream(OUTPUT_FORMAT, source);
+                streamRef[0] = pcm;
+                decodedStream = pcm;
+                AudioPlayer created = voiceApi.createAudioPlayer(channel, voiceApi.createEncoder(), () -> nextFrame(streamRef[0]));
+                audioPlayer = created;
+                created.setOnStopped(() -> closeStream(streamRef[0]));
+                if (!stopped) created.startPlaying(); else created.stopPlaying();
+            } catch (Exception e) {
+                getLogger().log(Level.WARNING, "Unable to play track " + track.fileName, e);
+                Bukkit.getScheduler().runTask(this, () -> dj.sendMessage(PREFIX + ChatColor.RED + "Не удалось открыть аудиофайл: " + track.fileName));
+                stopPlayback();
+            }
+        });
+        if (followTask != null) followTask.cancel();
+        followTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            if (stopped || channel == null) return;
+            Player currentDj = Bukkit.getPlayer(djId);
+            if (currentDj == null || !currentDj.isOnline()) { stopPlayback(); return; }
+            if (getConfig().getBoolean("follow-dj", true)) {
+                Location l = currentDj.getLocation();
+                channel.updateLocation(voiceApi.createPosition(l.getX(), l.getY(), l.getZ()));
+            }
+        }, 1L, 2L);
+        dj.sendMessage(PREFIX + ChatColor.GREEN + "▶ Запущено: " + ChatColor.WHITE + track.displayName());
+    }
+
+    private short[] nextFrame(AudioInputStream stream) {
+        if (stopped || stream == null) return null;
+        if (paused) return new short[960];
+        byte[] bytes = new byte[1920]; int offset = 0;
+        try {
+            while (offset < bytes.length) { int n = stream.read(bytes, offset, bytes.length - offset); if (n < 0) break; if (n == 0) continue; offset += n; }
+        } catch (IOException e) { getLogger().log(Level.WARNING, "Audio stream read failed", e); return null; }
+        if (offset == 0) return null;
+        short[] samples = new short[960];
+        for (int i = 0; i < offset / 2; i++) {
+            short sample = (short) ((bytes[i * 2] & 0xff) | (bytes[i * 2 + 1] << 8));
+            samples[i] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(sample * volume)));
+        }
+        return samples;
+    }
+
+    private void closeStream(AudioInputStream stream) { if (stream != null) try { stream.close(); } catch (IOException ignored) {} }
+
+    private synchronized void stopPlayback() {
+        stopped = true; paused = false;
+        if (audioPlayer != null) { try { audioPlayer.stopPlaying(); } catch (Exception ignored) {} audioPlayer = null; }
+        closeStream(decodedStream); decodedStream = null;
+        if (channel != null) { try { channel.flush(); } catch (Exception ignored) {} channel = null; }
+        if (followTask != null) { followTask.cancel(); followTask = null; }
+        playing = null; djId = null;
+    }
+
+    @EventHandler public void onQuit(PlayerQuitEvent event) { if (event.getPlayer().getUniqueId().equals(djId)) stopPlayback(); searches.remove(event.getPlayer().getUniqueId()); }
+    @EventHandler public void onClose(InventoryCloseEvent event) { /* playback intentionally continues after closing the menu */ }
+
+    private final class SoundpadVoicePlugin implements VoicechatPlugin {
+        @Override public String getPluginId() { return "fireon_soundpad"; }
+        @Override public void initialize(VoicechatApi api) { }
+        @Override public void registerEvents(EventRegistration registration) {
+            registration.registerEvent(VoicechatServerStartedEvent.class, event -> {
+                voiceApi = event.getVoicechat();
+                VolumeCategory category = voiceApi.volumeCategoryBuilder().setId("fireon_soundpad").setName("FIREON Soundpad").setDescription("Громкость музыки FIREON Soundpad").build();
+                voiceApi.registerVolumeCategory(category);
+                getLogger().info("Simple Voice Chat API connected.");
+            });
+        }
+    }
+
+    private record Track(Path path, String fileName) {
+        String displayName() { String name = path.getFileName().toString(); int dot = name.lastIndexOf('.'); return dot > 0 ? name.substring(0, dot).replace('_', ' ') : name; }
+    }
+    private static final class SoundpadHolder implements InventoryHolder {
+        private final int page; private Inventory inventory;
+        private SoundpadHolder(int page) { this.page = page; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
+}

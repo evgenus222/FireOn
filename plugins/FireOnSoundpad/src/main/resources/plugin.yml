@@ -1,0 +1,23 @@
+name: FireOnSoundpad
+version: 1.0.0
+main: ru.fireon.soundpad.FireOnSoundpad
+api-version: '1.21.11'
+load: POSTWORLD
+softdepend: [voicechat, SimpleVoiceChat, CustomDiscs]
+author: FIREON
+website: https://github.com/evgenus222/FireOn
+commands:
+  soundpad:
+    description: Opens the FIREON Soundpad
+    aliases: [sp, fsp]
+    usage: /soundpad [search <text>|pin <1-9> <filename>|unpin <1-9>|reload]
+permissions:
+  fireonsoundpad.use:
+    description: Allows opening the FIREON Soundpad
+    default: true
+  fireonsoundpad.dj:
+    description: Allows controlling music playback
+    default: op
+  fireonsoundpad.admin:
+    description: Allows managing quick slots and reloading the library
+    default: op
