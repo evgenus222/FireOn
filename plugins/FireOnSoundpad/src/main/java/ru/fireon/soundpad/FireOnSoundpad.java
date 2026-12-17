@@ -29,6 +29,8 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -59,6 +61,10 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
     private static final AudioFormat OUTPUT_FORMAT = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, 48000F, 16, 1, 2, 48000F, false);
 
     private final List<Track> tracks = new ArrayList<>();
+    private FileConfiguration favoritesConfig;
+    private File favoritesFile;
+    private static final int FAVORITE_LIMIT = 21;
+    private static final int[] FAVORITE_SLOTS = {10,11,12,13,14,15,16,19,20,21,22,23,24,25,28,29,30,31,32,33,34};
     private final Map<UUID, String> searches = new ConcurrentHashMap<>();
     private final ExecutorService audioExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "FireOnSoundpad-Audio"); t.setDaemon(true); return t;
@@ -77,6 +83,9 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
 
     @Override public void onEnable() {
         saveDefaultConfig();
+        favoritesFile = new File(getDataFolder(), "favorites.yml");
+        if (!getDataFolder().exists()) getDataFolder().mkdirs();
+        favoritesConfig = YamlConfiguration.loadConfiguration(favoritesFile);
         volume = (float) getConfig().getDouble("volume", 0.85);
         refreshLibrary();
         getServer().getPluginManager().registerEvents(this, this);
@@ -166,33 +175,95 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
     }
 
     private void openMenu(Player player, int page) {
-        List<Track> visible = filteredTracks(player);
-        int pages = Math.max(1, (visible.size() + TRACK_SLOTS.length - 1) / TRACK_SLOTS.length);
+        openMenu(player, page, false);
+    }
+
+    private void openMenu(Player player, int page, boolean allTracks) {
+        List<Track> visible = allTracks ? filteredTracks(player) : favoriteTracks(player);
+        int pageSize = allTracks ? TRACK_SLOTS.length : FAVORITE_SLOTS.length;
+        int pages = Math.max(1, (visible.size() + pageSize - 1) / pageSize);
         int safePage = Math.max(0, Math.min(page, pages - 1));
-        SoundpadHolder holder = new SoundpadHolder(safePage);
-        Inventory inv = Bukkit.createInventory(holder, 54, ChatColor.DARK_GRAY + "FIREON " + ChatColor.GOLD + "Soundpad" + ChatColor.DARK_GRAY + " • " + (safePage + 1) + "/" + pages);
+        SoundpadHolder holder = new SoundpadHolder(safePage, allTracks);
+        String title = allTracks
+                ? ChatColor.DARK_GRAY + "FIREON " + ChatColor.GOLD + "Все треки" + ChatColor.DARK_GRAY + " • " + (safePage + 1) + "/" + pages
+                : ChatColor.DARK_GRAY + "FIREON " + ChatColor.GOLD + "Избранное";
+        Inventory inv = Bukkit.createInventory(holder, 54, title);
         holder.inventory = inv;
         ItemStack filler = item(Material.BLACK_STAINED_GLASS_PANE, " ", null);
         for (int i = 0; i < 54; i++) inv.setItem(i, filler);
-        for (int i = 0; i < 9; i++) {
-            String file = getConfig().getString("quick-slots." + (i + 1));
-            Track quick = findTrack(file);
-            inv.setItem(i, quick == null ? item(Material.GRAY_STAINED_GLASS_PANE, ChatColor.DARK_GRAY + "Быстрый слот " + (i + 1), "Назначить: /soundpad pin " + (i + 1) + " <файл>") : trackItem(quick, true));
-        }
-        for (int i = 0; i < TRACK_SLOTS.length; i++) {
-            int index = safePage * TRACK_SLOTS.length + i;
+
+        int[] slots = allTracks ? TRACK_SLOTS : FAVORITE_SLOTS;
+        for (int i = 0; i < slots.length; i++) {
+            int index = safePage * pageSize + i;
             if (index >= visible.size()) break;
-            inv.setItem(TRACK_SLOTS[i], trackItem(visible.get(index), false));
+            inv.setItem(slots[i], trackItem(visible.get(index), false));
         }
-        inv.setItem(45, item(Material.ARROW, ChatColor.YELLOW + "Предыдущая страница", null));
+        if (!allTracks && visible.isEmpty()) {
+            inv.setItem(22, item(Material.BOOK, ChatColor.YELLOW + "Пока нет избранных треков",
+                    "Открой «Все треки» и зажми Shift",
+                    "при клике по нужной пластинке."));
+        }
+
+        inv.setItem(45, item(Material.SPYGLASS, ChatColor.GREEN + "Обновить библиотеку", "Перечитать CustomDiscs/musicdata"));
         inv.setItem(47, item(Material.MAP, ChatColor.AQUA + "Поиск", "/soundpad search <текст>"));
-        inv.setItem(48, item(Material.SPYGLASS, ChatColor.GREEN + "Обновить библиотеку", "Автоматически читается папка CustomDiscs/musicdata"));
         inv.setItem(49, item(Material.BARRIER, ChatColor.RED + "STOP", "Остановить воспроизведение"));
         inv.setItem(50, item(paused ? Material.LIME_DYE : Material.YELLOW_DYE, paused ? ChatColor.GREEN + "Продолжить" : ChatColor.YELLOW + "Пауза", null));
         inv.setItem(51, item(Material.PAPER, ChatColor.GOLD + "Сейчас играет", playing == null ? "Ничего" : playing.displayName()));
-        inv.setItem(52, item(Material.NOTE_BLOCK, ChatColor.GOLD + "FIREON SOUNDPAD", "Библиотека CustomDiscs", "Треков: " + tracks.size(), "Клик по треку — воспроизвести"));
-        inv.setItem(53, item(Material.ARROW, ChatColor.YELLOW + "Следующая страница", null));
+        if (allTracks) {
+            inv.setItem(46, item(Material.NETHER_STAR, ChatColor.GOLD + "В избранное", "Вернуться к 21 избранному треку"));
+            inv.setItem(52, item(Material.NOTE_BLOCK, ChatColor.GOLD + "Библиотека", "Треков: " + tracks.size(),
+                    "Shift + клик по пластинке — добавить в избранное"));
+            inv.setItem(53, item(Material.ARROW, ChatColor.YELLOW + "Следующая страница", null));
+            inv.setItem(48, item(Material.ARROW, ChatColor.YELLOW + "Предыдущая страница", null));
+        } else {
+            inv.setItem(46, item(Material.NOTE_BLOCK, ChatColor.GOLD + "Все треки", "Открыть полную библиотеку"));
+            inv.setItem(52, item(Material.NETHER_STAR, ChatColor.GOLD + "Избранное: " + visible.size() + "/" + FAVORITE_LIMIT,
+                    "Shift + клик по треку — убрать из избранного"));
+            inv.setItem(53, item(Material.BOOK, ChatColor.GRAY + "Как пользоваться",
+                    "Открой «Все треки»",
+                    "Shift + клик — добавить в избранное"));
+        }
         player.openInventory(inv);
+    }
+
+    private List<Track> favoriteTracks(Player player) {
+        List<String> names = favoritesConfig.getStringList("players." + player.getUniqueId());
+        List<Track> result = new ArrayList<>();
+        for (String name : names) {
+            Track track = findTrack(name);
+            if (track != null) result.add(track);
+        }
+        return result;
+    }
+
+    private boolean toggleFavorite(Player player, Track track) {
+        String key = "players." + player.getUniqueId();
+        List<String> names = new ArrayList<>(favoritesConfig.getStringList(key));
+        String existing = names.stream().filter(n -> n.equalsIgnoreCase(track.fileName)).findFirst().orElse(null);
+        if (existing != null) {
+            names.remove(existing);
+            favoritesConfig.set(key, names);
+            saveFavorites();
+            player.sendMessage(PREFIX + ChatColor.YELLOW + "Убрано из избранного: " + track.displayName());
+            return false;
+        }
+        if (names.size() >= FAVORITE_LIMIT) {
+            player.sendMessage(PREFIX + ChatColor.RED + "В избранном уже 21 трек. Сначала убери один из них.");
+            return false;
+        }
+        names.add(track.fileName);
+        favoritesConfig.set(key, names);
+        saveFavorites();
+        player.sendMessage(PREFIX + ChatColor.GREEN + "Добавлено в избранное: " + track.displayName());
+        return true;
+    }
+
+    private void saveFavorites() {
+        try {
+            favoritesConfig.save(favoritesFile);
+        } catch (IOException e) {
+            getLogger().log(Level.SEVERE, "Could not save player favorites", e);
+        }
     }
 
     private List<Track> filteredTracks(Player player) {
@@ -221,20 +292,57 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
         event.setCancelled(true);
         if (!(event.getWhoClicked() instanceof Player player) || event.getClickedInventory() == null || event.getClickedInventory() != event.getView().getTopInventory()) return;
         int slot = event.getSlot();
-        if (slot >= 0 && slot <= 8) {
-            String file = getConfig().getString("quick-slots." + (slot + 1)); Track t = findTrack(file); if (t != null) play(player, t); else player.sendMessage(PREFIX + "Слот пуст. Администратор может назначить его командой /soundpad pin " + (slot + 1) + " <файл>.");
-            openMenu(player, holder.page); return;
+
+        if (slot == 45) {
+            refreshLibrary();
+            openMenu(player, holder.page, holder.allTracks);
+            return;
         }
-        if (slot == 45) { openMenu(player, holder.page - 1); return; }
-        if (slot == 53) { openMenu(player, holder.page + 1); return; }
-        if (slot == 48) { refreshLibrary(); openMenu(player, holder.page); return; }
-        if (slot == 49) { if (canControl(player)) { stopPlayback(); player.sendMessage(PREFIX + ChatColor.RED + "Воспроизведение остановлено."); } else noDj(player); openMenu(player, holder.page); return; }
-        if (slot == 50) { if (canControl(player)) { paused = !paused; player.sendMessage(PREFIX + (paused ? "Пауза." : "Продолжено.")); } else noDj(player); openMenu(player, holder.page); return; }
-        if (slot == 47) { player.closeInventory(); player.sendMessage(PREFIX + "Поиск: /soundpad search <текст>. Сброс: /soundpad"); return; }
-        if (slot == 51) { if (playing != null) player.sendMessage(PREFIX + "Сейчас играет: " + playing.displayName()); else player.sendMessage(PREFIX + "Сейчас ничего не играет."); return; }
-        int index = java.util.Arrays.binarySearch(TRACK_SLOTS, slot);
-        if (index >= 0) { List<Track> visible = filteredTracks(player); int actual = holder.page * TRACK_SLOTS.length + index; if (actual < visible.size()) { if (canControl(player)) play(player, visible.get(actual)); else noDj(player); } }
-        openMenu(player, holder.page);
+        if (slot == 46) {
+            openMenu(player, 0, !holder.allTracks);
+            return;
+        }
+        if (slot == 47) {
+            player.closeInventory();
+            player.sendMessage(PREFIX + "Поиск: /soundpad search <текст>. Сброс: /soundpad");
+            return;
+        }
+        if (holder.allTracks && slot == 48) { openMenu(player, holder.page - 1, true); return; }
+        if (holder.allTracks && slot == 53) { openMenu(player, holder.page + 1, true); return; }
+        if (slot == 49) {
+            if (canControl(player)) { stopPlayback(); player.sendMessage(PREFIX + ChatColor.RED + "Воспроизведение остановлено."); }
+            else noDj(player);
+            openMenu(player, holder.page, holder.allTracks);
+            return;
+        }
+        if (slot == 50) {
+            if (canControl(player)) { paused = !paused; player.sendMessage(PREFIX + (paused ? "Пауза." : "Продолжено.")); }
+            else noDj(player);
+            openMenu(player, holder.page, holder.allTracks);
+            return;
+        }
+        if (slot == 51) {
+            if (playing != null) player.sendMessage(PREFIX + "Сейчас играет: " + playing.displayName());
+            else player.sendMessage(PREFIX + "Сейчас ничего не играет.");
+            return;
+        }
+
+        int index = java.util.Arrays.binarySearch(holder.allTracks ? TRACK_SLOTS : FAVORITE_SLOTS, slot);
+        if (index >= 0) {
+            List<Track> visible = holder.allTracks ? filteredTracks(player) : favoriteTracks(player);
+            int actual = holder.page * (holder.allTracks ? TRACK_SLOTS.length : FAVORITE_SLOTS.length) + index;
+            if (actual < visible.size()) {
+                Track selected = visible.get(actual);
+                if (event.isShiftClick()) {
+                    toggleFavorite(player, selected);
+                } else if (canControl(player)) {
+                    play(player, selected);
+                } else {
+                    noDj(player);
+                }
+            }
+        }
+        openMenu(player, holder.page, holder.allTracks);
     }
 
     private boolean canControl(Player p) { return p.hasPermission("fireonsoundpad.dj"); }
@@ -441,8 +549,10 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
         String displayName() { String name = path.getFileName().toString(); int dot = name.lastIndexOf('.'); return dot > 0 ? name.substring(0, dot).replace('_', ' ') : name; }
     }
     private static final class SoundpadHolder implements InventoryHolder {
-        private final int page; private Inventory inventory;
-        private SoundpadHolder(int page) { this.page = page; }
+        private final int page;
+        private final boolean allTracks;
+        private Inventory inventory;
+        private SoundpadHolder(int page, boolean allTracks) { this.page = page; this.allTracks = allTracks; }
         @Override public Inventory getInventory() { return inventory; }
     }
 }
