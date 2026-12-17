@@ -338,7 +338,9 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
             this.channels = channels;
             this.frameBytes = new byte[channels * 2];
             hasFirst = readMonoFrame();
+            if (hasFirst) first = pendingSample;
             hasSecond = hasFirst && readMonoFrame();
+            if (hasSecond) second = pendingSample;
         }
 
         private boolean readMonoFrame() throws IOException {
@@ -361,13 +363,8 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
             return true;
         }
 
-        private short readNextMono() throws IOException {
-            if (!readMonoFrame()) return 0;
-            return pendingSample;
-        }
-
-        private short nextOutputSample() throws IOException {
-            if (!hasFirst) return 0;
+        private int nextOutputSample() throws IOException {
+            if (!hasFirst) return Integer.MIN_VALUE;
             double position = outputIndex * sourceRate / 48000.0;
             long wanted = (long) position;
             while (sourceIndex < wanted && hasSecond) {
@@ -376,16 +373,19 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
                 hasSecond = readMonoFrame();
                 if (hasSecond) second = pendingSample;
             }
+            if (sourceIndex < wanted) return Integer.MIN_VALUE;
             double fraction = position - sourceIndex;
             short next = hasSecond ? second : first;
             long interpolated = Math.round(first + (next - first) * fraction);
             outputIndex++;
-            return (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, interpolated));
+            return (int) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, interpolated));
         }
 
         @Override public int read() throws IOException {
             if (lowByteNext) {
-                pendingSample = nextOutputSample();
+                int sample = nextOutputSample();
+                if (sample == Integer.MIN_VALUE) return -1;
+                pendingSample = (short) sample;
                 lowByteNext = false;
                 return pendingSample & 0xff;
             }
