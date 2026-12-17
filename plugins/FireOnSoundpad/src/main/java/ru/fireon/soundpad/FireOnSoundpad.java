@@ -115,7 +115,7 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
                         String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
                         return n.endsWith(".mp3") || n.endsWith(".wav") || n.endsWith(".flac");
                     })
-                    .forEach(p -> found.add(new Track(p, root.relativize(p).toString().replace('\\\\', '/'))));
+                    .forEach(p -> found.add(new Track(p, root.relativize(p).toString().replace('\\', '/'))));
             }
             found.sort(Comparator.comparing(t -> t.fileName.toLowerCase(Locale.ROOT)));
             tracks.clear(); tracks.addAll(found);
