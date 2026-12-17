@@ -9,6 +9,7 @@ import de.maxhenkel.voicechat.api.audiochannel.AudioPlayer;
 import de.maxhenkel.voicechat.api.audiochannel.LocationalAudioChannel;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
+import javazoom.spi.mpeg.sampled.file.MpegAudioFileReader;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
@@ -251,7 +252,7 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
         final AudioInputStream[] streamRef = new AudioInputStream[1];
         audioExecutor.execute(() -> {
             try {
-                AudioInputStream source = AudioSystem.getAudioInputStream(track.path.toFile());
+                AudioInputStream source = new MpegAudioFileReader().getAudioInputStream(track.path.toFile());
                 AudioInputStream pcm = AudioSystem.getAudioInputStream(OUTPUT_FORMAT, source);
                 streamRef[0] = pcm;
                 if (playbackGeneration.get() != session || stopped) { closeStream(pcm); return; }
