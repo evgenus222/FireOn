@@ -10,6 +10,7 @@ import de.maxhenkel.voicechat.api.audiochannel.LocationalAudioChannel;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
 import javazoom.spi.mpeg.sampled.file.MpegAudioFileReader;
+import javazoom.spi.mpeg.sampled.convert.MpegFormatConversionProvider;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
@@ -262,7 +263,7 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
                 }
                 AudioFormat decodeFormat = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED,
                         sourceRate, 16, sourceChannels, sourceChannels * 2, sourceRate, false);
-                AudioInputStream decodedPcm = AudioSystem.getAudioInputStream(decodeFormat, source);
+                AudioInputStream decodedPcm = new MpegFormatConversionProvider().getAudioInputStream(decodeFormat, source);
                 AudioInputStream pcm = new AudioInputStream(
                         new PcmResamplingInputStream(decodedPcm, sourceRate, sourceChannels),
                         OUTPUT_FORMAT, AudioSystem.NOT_SPECIFIED);
