@@ -141,7 +141,7 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
         if (!player.hasPermission("fireonsoundpad.use")) { player.sendMessage(PREFIX + ChatColor.RED + "У тебя нет доступа к Soundpad."); return true; }
         if (args.length > 0 && args[0].equalsIgnoreCase("search")) {
             searches.put(player.getUniqueId(), String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length)).trim());
-            openMenu(player, 0); return true;
+            openMenu(player, 0, true); return true;
         }
         if (args.length > 0 && args[0].equalsIgnoreCase("pin")) {
             if (!player.hasPermission("fireonsoundpad.admin")) { player.sendMessage(PREFIX + ChatColor.RED + "Недостаточно прав."); return true; }
