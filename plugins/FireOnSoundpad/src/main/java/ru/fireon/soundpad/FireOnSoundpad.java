@@ -13,7 +13,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -28,7 +27,6 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -62,7 +60,7 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
     private final ExecutorService audioExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "FireOnSoundpad-Audio"); t.setDaemon(true); return t;
     });
-    private final NamespacedKey actionKey = new NamespacedKey(this, "action");
+    private final java.util.concurrent.atomic.AtomicLong playbackGeneration = new java.util.concurrent.atomic.AtomicLong();
     private VoicechatServerApi voiceApi;
     private AudioPlayer audioPlayer;
     private LocationalAudioChannel channel;
@@ -177,9 +175,7 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
             String file = getConfig().getString("quick-slots." + (i + 1));
             Track quick = findTrack(file);
             inv.setItem(i, quick == null ? item(Material.GRAY_STAINED_GLASS_PANE, ChatColor.DARK_GRAY + "Быстрый слот " + (i + 1), "Назначить: /soundpad pin " + (i + 1) + " <файл>") : trackItem(quick, true));
-            if (quick != null) inv.getItem(i).getItemMeta().getPersistentDataContainer().set(actionKey, PersistentDataType.STRING, "track:" + quick.fileName);
         }
-        inv.setItem(4, item(Material.NOTE_BLOCK, ChatColor.GOLD + "FIREON SOUNDPAD", "Библиотека CustomDiscs", "Треков: " + tracks.size(), "Клик по треку — воспроизвести"));
         for (int i = 0; i < TRACK_SLOTS.length; i++) {
             int index = safePage * TRACK_SLOTS.length + i;
             if (index >= visible.size()) break;
@@ -191,6 +187,7 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
         inv.setItem(49, item(Material.BARRIER, ChatColor.RED + "STOP", "Остановить воспроизведение"));
         inv.setItem(50, item(paused ? Material.LIME_DYE : Material.YELLOW_DYE, paused ? ChatColor.GREEN + "Продолжить" : ChatColor.YELLOW + "Пауза", null));
         inv.setItem(51, item(Material.PAPER, ChatColor.GOLD + "Сейчас играет", playing == null ? "Ничего" : playing.displayName()));
+        inv.setItem(52, item(Material.NOTE_BLOCK, ChatColor.GOLD + "FIREON SOUNDPAD", "Библиотека CustomDiscs", "Треков: " + tracks.size(), "Клик по треку — воспроизвести"));
         inv.setItem(53, item(Material.ARROW, ChatColor.YELLOW + "Следующая страница", null));
         player.openInventory(inv);
     }
@@ -244,37 +241,45 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
         if (!canControl(dj)) { noDj(dj); return; }
         if (voiceApi == null) { dj.sendMessage(PREFIX + ChatColor.RED + "Simple Voice Chat ещё не подключился."); return; }
         stopPlayback();
+        final long session = playbackGeneration.get();
         Location start = dj.getLocation().clone();
-        channel = voiceApi.createLocationalAudioChannel(UUID.randomUUID(), voiceApi.fromServerLevel(dj.getWorld()), voiceApi.createPosition(start.getX(), start.getY(), start.getZ()));
-        if (channel == null) { dj.sendMessage(PREFIX + ChatColor.RED + "Не удалось создать аудиоканал. Проверь Simple Voice Chat."); return; }
-        channel.setDistance((float) getConfig().getDouble("range", 48.0));
-        channel.setCategory("fireon_soundpad");
-        djId = dj.getUniqueId(); playing = track; paused = false; stopped = false;
+        final LocationalAudioChannel newChannel = voiceApi.createLocationalAudioChannel(UUID.randomUUID(), voiceApi.fromServerLevel(dj.getWorld()), voiceApi.createPosition(start.getX(), start.getY(), start.getZ()));
+        if (newChannel == null) { dj.sendMessage(PREFIX + ChatColor.RED + "Не удалось создать аудиоканал. Проверь Simple Voice Chat."); return; }
+        newChannel.setDistance((float) getConfig().getDouble("range", 48.0));
+        newChannel.setCategory("fireon_soundpad");
+        channel = newChannel; djId = dj.getUniqueId(); playing = track; paused = false; stopped = false;
         final AudioInputStream[] streamRef = new AudioInputStream[1];
         audioExecutor.execute(() -> {
             try {
                 AudioInputStream source = AudioSystem.getAudioInputStream(track.path.toFile());
                 AudioInputStream pcm = AudioSystem.getAudioInputStream(OUTPUT_FORMAT, source);
                 streamRef[0] = pcm;
+                if (playbackGeneration.get() != session || stopped) { closeStream(pcm); return; }
                 decodedStream = pcm;
-                AudioPlayer created = voiceApi.createAudioPlayer(channel, voiceApi.createEncoder(), () -> nextFrame(streamRef[0]));
+                AudioPlayer created = voiceApi.createAudioPlayer(newChannel, voiceApi.createEncoder(), () -> {
+                    if (playbackGeneration.get() != session) return null;
+                    return nextFrame(streamRef[0]);
+                });
                 audioPlayer = created;
                 created.setOnStopped(() -> closeStream(streamRef[0]));
-                if (!stopped) created.startPlaying(); else created.stopPlaying();
+                if (playbackGeneration.get() == session && !stopped) created.startPlaying();
+                else created.stopPlaying();
             } catch (Exception e) {
                 getLogger().log(Level.WARNING, "Unable to play track " + track.fileName, e);
-                Bukkit.getScheduler().runTask(this, () -> dj.sendMessage(PREFIX + ChatColor.RED + "Не удалось открыть аудиофайл: " + track.fileName));
-                stopPlayback();
+                if (playbackGeneration.get() == session) {
+                    Bukkit.getScheduler().runTask(this, () -> dj.sendMessage(PREFIX + ChatColor.RED + "Не удалось открыть аудиофайл: " + track.fileName));
+                    stopPlayback();
+                }
             }
         });
         if (followTask != null) followTask.cancel();
         followTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
-            if (stopped || channel == null) return;
+            if (stopped || playbackGeneration.get() != session || channel != newChannel) return;
             Player currentDj = Bukkit.getPlayer(djId);
             if (currentDj == null || !currentDj.isOnline()) { stopPlayback(); return; }
             if (getConfig().getBoolean("follow-dj", true)) {
                 Location l = currentDj.getLocation();
-                channel.updateLocation(voiceApi.createPosition(l.getX(), l.getY(), l.getZ()));
+                newChannel.updateLocation(voiceApi.createPosition(l.getX(), l.getY(), l.getZ()));
             }
         }, 1L, 2L);
         dj.sendMessage(PREFIX + ChatColor.GREEN + "▶ Запущено: " + ChatColor.WHITE + track.displayName());
@@ -299,7 +304,7 @@ public final class FireOnSoundpad extends JavaPlugin implements Listener, Comman
     private void closeStream(AudioInputStream stream) { if (stream != null) try { stream.close(); } catch (IOException ignored) {} }
 
     private synchronized void stopPlayback() {
-        stopped = true; paused = false;
+        playbackGeneration.incrementAndGet(); stopped = true; paused = false;
         if (audioPlayer != null) { try { audioPlayer.stopPlaying(); } catch (Exception ignored) {} audioPlayer = null; }
         closeStream(decodedStream); decodedStream = null;
         if (channel != null) { try { channel.flush(); } catch (Exception ignored) {} channel = null; }
