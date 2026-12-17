@@ -1,4 +1,7 @@
-plugins { id 'java' }
+plugins {
+    id 'java'
+    id 'com.gradleup.shadow' version '8.3.6'
+}
 
 group = 'ru.fireon'
 version = '1.0.0'
@@ -20,11 +23,17 @@ dependencies {
     implementation 'org.jflac:jflac-codec:1.5.2'
 }
 
-jar {
+tasks.named('shadowJar') {
     archiveBaseName = 'FireOnSoundpad'
     archiveVersion = '1.0.0'
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from {
-        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
-    }
+    archiveClassifier = ''
+    mergeServiceFiles()
+}
+
+tasks.named('jar') {
+    archiveClassifier = 'plain'
+}
+
+tasks.named('build') {
+    dependsOn tasks.named('shadowJar')
 }
